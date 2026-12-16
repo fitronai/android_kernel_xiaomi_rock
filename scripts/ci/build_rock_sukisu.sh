@@ -1,0 +1,475 @@
+#!/usr/bin/env bash
+# Automated Kleaf builder for Xiaomi POCO M5 / Redmi 11 Prime 4G (rock / MT6789)
+# Linux 6.12 (android16-6.12) with SukiSU-Nova (builtin) + KPM + SUSFS.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+KLEAF_WS="${KLEAF_WS:?KLEAF_WS must point to the synced Kleaf workspace}"
+COMMON_DIR="$KLEAF_WS/common"
+OUT="${OUT:-$PWD/out}"
+WORK="${WORK:-$PWD/work}"
+mkdir -p "$OUT" "$WORK"
+
+BRAND="${BRAND:-Underground}"
+RUN_NUMBER="${RUN_NUMBER:-0}"
+REVISION="${REVISION:-r${RUN_NUMBER}}"
+RELEASE_DATE="${RELEASE_DATE:-$(TZ=WIB-7 date +%y.%m.%d)}"
+RELEASE="v${RELEASE_DATE}-${REVISION}"
+
+SUKISU_REPO="${SUKISU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git}"
+SUKISU_API_BASE="${SUKISU_API_BASE:-https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU}"
+SUKISU_BRANCH="${SUKISU_BRANCH:-builtin}"
+
+USE_KPM="${USE_KPM:-true}"
+KPM_RELEASE_BASE="${KPM_RELEASE_BASE:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci}"
+KPM_SDK_VERSION="${KPM_SDK_VERSION:-123}"
+
+USE_SUSFS="${USE_SUSFS:-true}"
+SUSFS_REPO="${SUSFS_REPO:-https://gitlab.com/simonpunk/susfs4ksu.git}"
+SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android16-6.12}"
+
+LTO_MODE="${LTO_MODE:-thin}"
+USE_BBR="${USE_BBR:-false}"
+
+ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/Asmodeus7999/AnyKernel3.git}"
+ANYKERNEL_BRANCH="${ANYKERNEL_BRANCH:-rock}"
+
+log()   { echo "[+] $*"; }
+group() { echo "::group::$*"; printf '%s\n' "$*" > "$OUT/stage.txt"; }
+endg()  { echo "::endgroup::"; }
+fail()  { echo "::error::$*"; printf '%s\n' "$*" > "$OUT/error.txt"; exit 1; }
+
+retry() {
+  local n=1
+  until "$@"; do
+    [ "$n" -ge 4 ] && return 1
+    log "Command failed, retrying $n/3 in $((n * 5))s: $*"
+    sleep $((n * 5))
+    n=$((n + 1))
+  done
+}
+
+[[ "$BRAND" =~ ^[A-Za-z0-9_-]{1,20}$ ]] || fail "Invalid BRAND: $BRAND"
+[[ "$REVISION" =~ ^r[0-9]+$ ]] || fail "Invalid REVISION: $REVISION"
+[[ "$LTO_MODE" == "thin" || "$LTO_MODE" == "none" ]] || fail "Invalid LTO_MODE: $LTO_MODE"
+[ -d "$COMMON_DIR" ] || fail "Kernel common directory not found: $COMMON_DIR"
+[ -x "$KLEAF_WS/tools/bazel" ] || fail "Kleaf tools/bazel not found in $KLEAF_WS"
+
+LINUX_VERSION="$(make -s -C "$COMMON_DIR" kernelversion)"
+log "Target kernel version: $LINUX_VERSION (rock / android16-6.12)"
+
+VARIANT="SukiSU"
+[ "$USE_KPM" = "true" ] && VARIANT="${VARIANT}+KPM"
+[ "$USE_SUSFS" = "true" ] && VARIANT="${VARIANT}+SUSFS"
+
+# ---------------------------------------------------------------------------
+# 1. Integrate SukiSU (builtin) into common/drivers/kernelsu (Kleaf-safe copy)
+# ---------------------------------------------------------------------------
+group "Integrate SukiSU ($SUKISU_BRANCH from git.zako.shirkneko.top)"
+KSU_CLONE="$WORK/SukiSU"
+rm -rf "$KSU_CLONE"
+retry git clone "$SUKISU_REPO" "$KSU_CLONE"
+git -C "$KSU_CLONE" checkout "$SUKISU_BRANCH"
+
+KSU_COMMIT="$(git -C "$KSU_CLONE" rev-parse --short=12 HEAD)"
+KSU_SHORT8="$(git -C "$KSU_CLONE" rev-parse --short=8 HEAD)"
+KSU_COUNT="$(git -C "$KSU_CLONE" rev-list --count origin/main 2>/dev/null || git -C "$KSU_CLONE" rev-list --count HEAD)"
+KSU_VERSION="$((30000 + KSU_COUNT + 996))"
+KSU_TAG="$(git -C "$KSU_CLONE" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || echo '3.0.0')"
+KSU_VERSION_FULL="v${KSU_TAG}-${KSU_SHORT8}@${SUKISU_BRANCH}"
+log "SukiSU checked out: $SUKISU_BRANCH ($KSU_COMMIT), version=$KSU_VERSION [$KSU_VERSION_FULL]"
+
+# Bazel's //common:kernel_aarch64_sources glob requires files to live inside //common
+# without symlinks escaping the package boundary (including kernel/include/uapi -> ../uapi).
+KSU_DST="$COMMON_DIR/drivers/kernelsu"
+rm -rf "$KSU_DST"
+cp -aL "$KSU_CLONE/kernel" "$KSU_DST"
+rm -rf "$KSU_DST/.git" "$KSU_DST/BUILD.bazel" "$KSU_DST/WORKSPACE"
+
+# Stamp resolved KSU_VERSION and KSU_VERSION_FULL so Bazel's hermetic sandbox
+# does not fall back to 30000 / unknown when git/curl are unavailable inside build.
+if [ -f "$KSU_DST/kbuild-config/version.mk" ]; then
+  python3 - "$KSU_DST/kbuild-config/version.mk" "$KSU_VERSION" "$KSU_VERSION_FULL" <<'PY'
+import re, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+ver, full = sys.argv[2], sys.argv[3]
+text = p.read_text(encoding="utf-8")
+text = re.sub(r'^KSU_VERSION\s*:=.*$', f'KSU_VERSION     := {ver}', text, flags=re.MULTILINE)
+text = re.sub(r'^KSU_VERSION_FULL\s*:=.*$', f'KSU_VERSION_FULL := {full}', text, flags=re.MULTILINE)
+p.write_text(text, encoding="utf-8")
+PY
+fi
+
+# Hook into drivers/Makefile and drivers/Kconfig
+grep -q "kernelsu" "$COMMON_DIR/drivers/Makefile" \
+  || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$COMMON_DIR/drivers/Makefile"
+grep -q 'source "drivers/kernelsu/Kconfig"' "$COMMON_DIR/drivers/Kconfig" \
+  || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$COMMON_DIR/drivers/Kconfig"
+
+# 6.12 Kleaf compatibility fixes for SukiSU unity build + gendwarfksyms + BTF
+python3 - "$KSU_DST" "$COMMON_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+ksu_dst = Path(sys.argv[1])
+common = Path(sys.argv[2])
+
+# 1) gendwarfksyms (CONFIG_MODVERSIONS=y on 6.12) requires DWARF debug info; -g0 breaks it.
+for rel in ("kbuild-config/cflags.mk", "Makefile", "Kbuild"):
+    f = ksu_dst / rel
+    if f.exists():
+        txt = f.read_text(encoding="utf-8")
+        if " -g0" in txt or "+= -g0" in txt:
+            txt = txt.replace("-g0", "-g")
+            f.write_text(txt, encoding="utf-8")
+            print(f"[+] Patched -g0 -> -g in {rel} for 6.12 gendwarfksyms")
+
+# 2) Avoid static/extern mismatch on ksu_selinux_hide_enabled if present
+for rel, old, new in (
+    ("feature/selinux_hide.c",
+     "static bool ksu_selinux_hide_enabled __read_mostly = true;",
+     "bool ksu_selinux_hide_enabled __read_mostly = true;"),
+    ("downstream/slow_avc_audit_defs.h",
+     "static bool ksu_selinux_hide_enabled;",
+     "extern bool ksu_selinux_hide_enabled;"),
+):
+    f = ksu_dst / rel
+    if f.exists():
+        txt = f.read_text(encoding="utf-8")
+        if old in txt:
+            f.write_text(txt.replace(old, new), encoding="utf-8")
+            print(f"[+] Fixed symbol linkage in {rel}")
+
+# 3) Downgrade resolve_btfids --fatal_warnings (SukiSU unity build can emit duplicate BTF type warnings)
+for rel in ("scripts/Makefile.btf", "scripts/link-vmlinux.sh"):
+    f = common / rel
+    if f.exists():
+        txt = f.read_text(encoding="utf-8")
+        if "--fatal_warnings" in txt:
+            txt = txt.replace("--fatal_warnings", "")
+            f.write_text(txt, encoding="utf-8")
+            print(f"[+] Removed --fatal_warnings from {rel}")
+PY
+endg
+
+# ---------------------------------------------------------------------------
+# 2. Integrate SUSFS (simonpunk/susfs4ksu gki-android16-6.12)
+# ---------------------------------------------------------------------------
+SUSFS_VERSION="-"
+SUSFS_COMMIT="-"
+if [ "$USE_SUSFS" = "true" ]; then
+  group "Integrate SUSFS ($SUSFS_BRANCH)"
+  SUSFS_CLONE="$WORK/susfs4ksu"
+  rm -rf "$SUSFS_CLONE"
+  retry git clone --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$SUSFS_CLONE"
+  SUSFS_COMMIT="$(git -C "$SUSFS_CLONE" rev-parse --short=12 HEAD)"
+
+  cp -a "$SUSFS_CLONE/kernel_patches/fs/." "$COMMON_DIR/fs/"
+  cp -a "$SUSFS_CLONE/kernel_patches/include/linux/." "$COMMON_DIR/include/linux/"
+
+  SUSFS_PATCH="$SUSFS_CLONE/kernel_patches/50_add_susfs_in_${SUSFS_BRANCH}.patch"
+  if [ ! -f "$SUSFS_PATCH" ]; then
+    SUSFS_PATCH="$(find "$SUSFS_CLONE/kernel_patches" -maxdepth 1 -name '50_add_susfs_in_*.patch' | head -n 1)"
+  fi
+  [ -f "$SUSFS_PATCH" ] || fail "SUSFS kernel patch not found in $SUSFS_CLONE/kernel_patches"
+  log "Applying SUSFS patch: $(basename "$SUSFS_PATCH") (commit $SUSFS_COMMIT)"
+
+  patch -d "$COMMON_DIR" -p1 -F3 --batch --dry-run -i "$SUSFS_PATCH" \
+    || fail "SUSFS patch dry-run failed against $LINUX_VERSION"
+  patch -d "$COMMON_DIR" -p1 -F3 --batch --no-backup-if-mismatch -i "$SUSFS_PATCH"
+
+  # Guard optional SUSFS compile edge cases (VMA_PAD_START, fanotify_fdinfo arity, priority helpers)
+  python3 - "$COMMON_DIR" <<'PY'
+import re, sys
+from pathlib import Path
+
+common = Path(sys.argv[1])
+
+# VMA_PAD_START fallback in fs/proc/task_mmu.c
+task_mmu = common / "fs/proc/task_mmu.c"
+if task_mmu.exists():
+    txt = task_mmu.read_text(encoding="utf-8")
+    if "VMA_PAD_START" in txt and "#define VMA_PAD_START" not in txt:
+        anchor = "#include <linux/pkeys.h>"
+        if anchor in txt:
+            txt = txt.replace(
+                anchor,
+                anchor + "\n\n#ifndef VMA_PAD_START\n#define VMA_PAD_START(vma) ((vma)->vm_end)\n#endif\n",
+                1,
+            )
+            task_mmu.write_text(txt, encoding="utf-8")
+            print("[+] Added VMA_PAD_START fallback macro to fs/proc/task_mmu.c")
+
+# fanotify_fdinfo arity alignment if show_fdinfo was widened to 3 args
+fdinfo = common / "fs/notify/fdinfo.c"
+if fdinfo.exists():
+    txt = fdinfo.read_text(encoding="utf-8")
+    wide = re.search(
+        r"static void show_fdinfo\(struct seq_file \*m, struct file \*f,\s*\n"
+        r"\s*void \(\*show\)\(struct seq_file \*m,\s*\n"
+        r"\s*struct fsnotify_mark \*mark,\s*\n"
+        r"\s*struct file \*file\)\)",
+        txt,
+    )
+    if wide and re.search(r"static void fanotify_fdinfo\(struct seq_file \*m, struct fsnotify_mark \*mark\)", txt):
+        txt = re.sub(
+            r"static void fanotify_fdinfo\(struct seq_file \*m, struct fsnotify_mark \*mark\)",
+            "static void fanotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark,\n\t\t\t     struct file *file)",
+            txt,
+            count=1,
+        )
+        fdinfo.write_text(txt, encoding="utf-8")
+        print("[+] Widened fanotify_fdinfo() arity in fs/notify/fdinfo.c")
+PY
+
+  SUSFS_VERSION="$(sed -n 's/^#define[[:space:]]\+SUSFS_VERSION[[:space:]]\+"\(.*\)"/\1/p' "$COMMON_DIR/include/linux/susfs.h" | head -n 1)"
+  SUSFS_VERSION="${SUSFS_VERSION:-unknown}"
+  log "SUSFS integrated: $SUSFS_VERSION ($SUSFS_COMMIT)"
+  endg
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Configure rock_612.fragment (merged on top of gki_defconfig by Kleaf)
+# ---------------------------------------------------------------------------
+group "Configure arch/arm64/configs/rock_612.fragment"
+FRAG="$COMMON_DIR/arch/arm64/configs/rock_612.fragment"
+[ -f "$FRAG" ] || fail "rock_612.fragment not found: $FRAG"
+
+# Set kernel branding localversion cleanly
+sed -i -E "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"-${BRAND}-${REVISION}\"|" "$FRAG"
+
+{
+  echo ""
+  echo "# === SukiSU-Nova (CI generated) ==="
+  echo "CONFIG_KSU=y"
+  echo "CONFIG_TMPFS_XATTR=y"
+  echo "CONFIG_TMPFS_POSIX_ACL=y"
+  if [ "$USE_KPM" = "true" ]; then
+    echo "CONFIG_KPM=y"
+    echo "CONFIG_KALLSYMS=y"
+    echo "CONFIG_KALLSYMS_ALL=y"
+  else
+    echo "# CONFIG_KPM is not set"
+  fi
+  if [ "$USE_SUSFS" = "true" ]; then
+    echo "CONFIG_KSU_SUSFS=y"
+    if grep -q "config KSU_SUSFS_INLINE_HOOK" "$KSU_DST/Kconfig"; then
+      echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y"
+    fi
+    echo "CONFIG_KSU_SUSFS_SUS_PATH=y"
+    echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y"
+    echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y"
+    echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y"
+    echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y"
+    echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+    echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y"
+    echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y"
+    echo "CONFIG_KSU_SUSFS_SUS_MAP=y"
+    if grep -q "config KSU_SUSFS_PRIORITY_UID_FILTER" "$KSU_DST/Kconfig"; then
+      echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
+    fi
+  else
+    echo "# CONFIG_KSU_SUSFS is not set"
+    if grep -q "config KSU_HACK_ARM64_BRANCH_LINK" "$KSU_DST/Kconfig"; then
+      echo "CONFIG_KSU_HACK_ARM64_BRANCH_LINK=y"
+    fi
+  fi
+  if [ "$USE_BBR" = "true" ]; then
+    echo "CONFIG_TCP_CONG_ADVANCED=y"
+    echo "CONFIG_TCP_CONG_BBR=y"
+    echo "CONFIG_NET_SCH_FQ=y"
+    echo "CONFIG_DEFAULT_BBR=y"
+  fi
+} >> "$FRAG"
+
+tail -n 35 "$FRAG"
+endg
+
+# ---------------------------------------------------------------------------
+# 4. Build //common:rock_dist via Kleaf (Bazel)
+# ---------------------------------------------------------------------------
+group "Build //common:rock_dist (Kleaf LTO=$LTO_MODE)"
+BAZEL_CACHE="${BAZEL_DISK_CACHE:-$HOME/.cache/bazel-disk}"
+mkdir -p "$BAZEL_CACHE"
+(
+  cd "$KLEAF_WS"
+  tools/bazel run \
+    --disk_cache="$BAZEL_CACHE" \
+    --config=local \
+    --lto="$LTO_MODE" \
+    --allow_undeclared_modules \
+    //common:rock_dist
+)
+endg
+
+# ---------------------------------------------------------------------------
+# 5. Verify resolved .config
+# ---------------------------------------------------------------------------
+group "Verify resolved .config"
+DOTCONFIG="$(find "$KLEAF_WS/bazel-bin/common" -name '.config' 2>/dev/null | head -n 1 || true)"
+if [ -n "$DOTCONFIG" ] && [ -f "$DOTCONFIG" ]; then
+  log "Checking resolved config: $DOTCONFIG"
+  REQUIRED=(CONFIG_KSU=y)
+  [ "$USE_KPM" = "true" ] && REQUIRED+=(CONFIG_KPM=y CONFIG_KALLSYMS=y CONFIG_KALLSYMS_ALL=y)
+  if [ "$USE_SUSFS" = "true" ]; then
+    REQUIRED+=(CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_MAP=y)
+    grep -q "config KSU_SUSFS_INLINE_HOOK" "$KSU_DST/Kconfig" && REQUIRED+=(CONFIG_KSU_SUSFS_INLINE_HOOK=y)
+  fi
+  for flag in "${REQUIRED[@]}"; do
+    grep -qx "$flag" "$DOTCONFIG" || fail "Missing required flag in resolved .config: $flag"
+    log "  OK: $flag"
+  done
+  cp "$DOTCONFIG" "$OUT/rock_resolved.config"
+else
+  echo "::warning::Could not locate resolved .config under bazel-bin/common"
+fi
+endg
+
+# ---------------------------------------------------------------------------
+# 6. Post-Build KPM Patching (Image -> oImage -> Image + re-compressed Image.gz)
+# ---------------------------------------------------------------------------
+DIST_DIR="$KLEAF_WS/out/rock/dist"
+[ -f "$DIST_DIR/Image" ] || fail "Compiled Image not found in $DIST_DIR"
+
+KPM_STATUS="disabled"
+if [ "$USE_KPM" = "true" ]; then
+  group "Post-build KPM patch (SukiSU_KernelPatch_patch kpm-ci)"
+  KPM_TOOLS="$WORK/kpm-tools"
+  mkdir -p "$KPM_TOOLS"
+
+  PATCHED=false
+  # Method 1: kptools-linux + kpimg (ShirkNeko's official CI flow)
+  if retry curl -fsSL "$KPM_RELEASE_BASE/kptools-linux" -o "$KPM_TOOLS/kptools-linux" \
+     && retry curl -fsSL "$KPM_RELEASE_BASE/kpimg" -o "$KPM_TOOLS/kpimg"; then
+    chmod +x "$KPM_TOOLS/kptools-linux"
+    log "Running kptools-linux -p -s $KPM_SDK_VERSION -i Image -k kpimg -o oImage"
+    if (cd "$DIST_DIR" && "$KPM_TOOLS/kptools-linux" -p -s "$KPM_SDK_VERSION" -i Image -k "$KPM_TOOLS/kpimg" -o oImage); then
+      if [ -s "$DIST_DIR/oImage" ]; then
+        PATCHED=true
+        KPM_STATUS="patched (kptools-linux kpm-ci)"
+      fi
+    fi
+  fi
+
+  # Method 2 fallback: all-in-one patch_linux wrapper
+  if [ "$PATCHED" != "true" ]; then
+    log "kptools-linux did not succeed; falling back to patch_linux..."
+    retry curl -fsSL "$KPM_RELEASE_BASE/patch_linux" -o "$KPM_TOOLS/patch_linux"
+    chmod +x "$KPM_TOOLS/patch_linux"
+    (cd "$DIST_DIR" && "$KPM_TOOLS/patch_linux") || fail "KPM patching failed with both kptools-linux and patch_linux"
+    [ -s "$DIST_DIR/oImage" ] || fail "patch_linux did not produce oImage"
+    PATCHED=true
+    KPM_STATUS="patched (patch_linux kpm-ci)"
+  fi
+
+  mv -f "$DIST_DIR/oImage" "$DIST_DIR/Image"
+  log "Re-compressing patched Image -> Image.gz"
+  gzip -n -k -f -9 "$DIST_DIR/Image"
+  ls -lh "$DIST_DIR/Image" "$DIST_DIR/Image.gz"
+  endg
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Package AnyKernel3 ZIP + Kleaf Dist Bundle + SukiSU Manager APK
+# ---------------------------------------------------------------------------
+group "Package AnyKernel3 ZIP and dist bundle"
+AK3_DIR="$WORK/AnyKernel3"
+rm -rf "$AK3_DIR"
+retry git clone --depth=1 -b "$ANYKERNEL_BRANCH" "$ANYKERNEL_REPO" "$AK3_DIR"
+rm -rf "$AK3_DIR/.git" "$AK3_DIR/.github" "$AK3_DIR/README.md" "$AK3_DIR/LICENSE" \
+       "$AK3_DIR/modules" "$AK3_DIR/patch" "$AK3_DIR/ramdisk"
+
+FEATURES_LINE="Linux ${LINUX_VERSION} | ${VARIANT} | LTO=${LTO_MODE}"
+KERNEL_STRING="${BRAND}-rock ${RELEASE} (${LINUX_VERSION}) ${VARIANT}"
+sed -e "s|__KERNEL_STRING__|${KERNEL_STRING}|g" \
+    -e "s|__FEATURES_LINE__|${FEATURES_LINE}|g" \
+    "$HERE/anykernel.sh" > "$AK3_DIR/anykernel.sh"
+
+cp "$DIST_DIR/Image.gz" "$AK3_DIR/Image.gz"
+
+ZIP_NAME="1-KERNEL_${BRAND}-rock-${LINUX_VERSION}_${VARIANT}_${RELEASE}.zip"
+(cd "$AK3_DIR" && zip -qr9 "$OUT/$ZIP_NAME" . -x '*.zip')
+
+python3 - "$OUT/$ZIP_NAME" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    bad = z.testzip()
+    names = set(z.namelist())
+    if bad or not {"anykernel.sh", "Image.gz", "tools/ak3-core.sh"} <= names:
+        raise SystemExit(f"Invalid AnyKernel3 ZIP: bad={bad}, missing core files")
+print(f"[+] Verified AnyKernel3 ZIP: {sys.argv[1]} ({len(names)} files)")
+PY
+
+# Package full dist outputs (Image, Image.gz, dtbs, out-of-tree .ko, in-tree modules archive)
+DIST_TAR="2-DIST_${BRAND}-rock-${LINUX_VERSION}_${VARIANT}_${RELEASE}.tar.gz"
+STAGE_DIST="$WORK/dist-stage"
+rm -rf "$STAGE_DIST"
+mkdir -p "$STAGE_DIST"
+cp -a "$DIST_DIR/." "$STAGE_DIST/"
+IN_TREE_MODS="$KLEAF_WS/bazel-bin/common/rock/modules_staging_dir.tar.gz"
+[ -f "$IN_TREE_MODS" ] && cp "$IN_TREE_MODS" "$STAGE_DIST/"
+tar -C "$STAGE_DIST" -czf "$OUT/$DIST_TAR" .
+log "Created dist bundle: $DIST_TAR"
+endg
+
+group "Fetch latest SukiSU Manager APK"
+MANAGER_APK=""
+MANAGER_TAG=""
+if curl -fsSL "$SUKISU_API_BASE/releases?limit=10" -o "$WORK/sukisu-releases.json"; then
+  read -r MANAGER_TAG MANAGER_NAME MANAGER_URL < <(
+    python3 - "$WORK/sukisu-releases.json" <<'PY'
+import json, sys
+for rel in json.load(open(sys.argv[1], encoding="utf-8")):
+    for a in rel.get("assets", []):
+        if a.get("name", "").endswith(".apk"):
+            print(rel["tag_name"], a["name"], a["browser_download_url"])
+            sys.exit(0)
+print("", "", "")
+PY
+  )
+  if [ -n "${MANAGER_URL:-}" ]; then
+    MANAGER_APK="3-MANAGER_${MANAGER_NAME}"
+    retry curl -fsSL "$MANAGER_URL" -o "$OUT/$MANAGER_APK" \
+      && log "Downloaded manager APK: $MANAGER_APK ($MANAGER_TAG)" \
+      || { echo "::warning::Failed to download SukiSU Manager APK"; MANAGER_APK=""; }
+  else
+    echo "::warning::No SukiSU Manager APK found in latest releases"
+  fi
+else
+  echo "::warning::Could not query SukiSU releases API"
+fi
+endg
+
+# ---------------------------------------------------------------------------
+# 8. Write build.env metadata
+# ---------------------------------------------------------------------------
+{
+  echo "RELEASE=$RELEASE"
+  echo "RELEASE_NAME=${BRAND}-rock ${RELEASE}"
+  echo "LINUX_VERSION=$LINUX_VERSION"
+  echo "VARIANT=$VARIANT"
+  echo "BRAND=$BRAND"
+  echo "REVISION=$REVISION"
+  echo "LTO_MODE=$LTO_MODE"
+  echo "SUKISU_BRANCH=$SUKISU_BRANCH"
+  echo "SUKISU_COMMIT=$KSU_COMMIT"
+  echo "SUKISU_VERSION=$KSU_VERSION"
+  echo "SUKISU_VERSION_FULL=$KSU_VERSION_FULL"
+  echo "USE_KPM=$USE_KPM"
+  echo "KPM_STATUS=$KPM_STATUS"
+  echo "USE_SUSFS=$USE_SUSFS"
+  echo "SUSFS_BRANCH=$SUSFS_BRANCH"
+  echo "SUSFS_VERSION=$SUSFS_VERSION"
+  echo "SUSFS_COMMIT=$SUSFS_COMMIT"
+  echo "USE_BBR=$USE_BBR"
+  echo "ZIP=$ZIP_NAME"
+  echo "ZIP_SHA256=$(sha256sum "$OUT/$ZIP_NAME" | awk '{print $1}')"
+  echo "DIST_TAR=$DIST_TAR"
+  echo "DIST_SHA256=$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
+  echo "MANAGER_TAG=${MANAGER_TAG:-none}"
+  echo "MANAGER_APK=${MANAGER_APK:-none}"
+} > "$OUT/build.env"
+
+cat "$OUT/build.env"

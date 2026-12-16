@@ -1,0 +1,297 @@
+name: Rock Kernel Builder (SukiSU + KPM + SUSFS)
+
+# Automated Kleaf (Bazel) kernel builder for Xiaomi POCO M5 / Redmi 11 Prime 4G (rock / MT6789)
+# Linux 6.12 (android16-6.12), modeled after cogan17/Cogan-Kernel workflow style.
+# Integrates SukiSU-Nova (https://git.zako.shirkneko.top:20004/shirkneko/SukiSU),
+# KPM (CONFIG_KPM=y + post-build patch from SukiSU_KernelPatch_patch kpm-ci),
+# and SUSFS (simonpunk/susfs4ksu gki-android16-6.12).
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Release Type (CI = artifact saja / only)"
+        type: choice
+        default: "CI"
+        options:
+          - "CI"
+          - "Pre-Release"
+          - "Release"
+      brand_name:
+        description: "Kernel Branding (maks. / max 20)"
+        type: string
+        default: "Underground"
+      build_revision:
+        description: "Build Revision: r1 · kosong / empty = nomor run / run number"
+        type: string
+        default: ""
+      sukisu_branch:
+        description: "SukiSU branch / tag / commit (git.zako.shirkneko.top)"
+        type: string
+        default: "builtin"
+      use_kpm:
+        description: "KPM (CONFIG_KPM=y + post-build Image patch)"
+        type: boolean
+        default: true
+      use_susfs:
+        description: "SUSFS (simonpunk/susfs4ksu gki-android16-6.12)"
+        type: boolean
+        default: true
+      susfs_branch:
+        description: "SUSFS branch"
+        type: string
+        default: "gki-android16-6.12"
+      lto_mode:
+        description: "Kleaf LTO Mode (thin = standar rock Kleaf)"
+        type: choice
+        default: "thin"
+        options:
+          - "thin"
+          - "none"
+      use_bbr:
+        description: "TCP BBR + FQ default"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rock-kernel-builder-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build rock 6.12 (SukiSU ${{ inputs.sukisu_branch }})
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_name: ${{ steps.meta.outputs.release_name }}
+    env:
+      BRAND: ${{ inputs.brand_name }}
+      REVISION: ${{ inputs.build_revision }}
+      RUN_NUMBER: ${{ github.run_number }}
+      SUKISU_BRANCH: ${{ inputs.sukisu_branch }}
+      USE_KPM: ${{ inputs.use_kpm }}
+      USE_SUSFS: ${{ inputs.use_susfs }}
+      SUSFS_BRANCH: ${{ inputs.susfs_branch }}
+      LTO_MODE: ${{ inputs.lto_mode }}
+      USE_BBR: ${{ inputs.use_bbr }}
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Periksa isian / validate inputs
+        run: |
+          set -euo pipefail
+          [[ "$BRAND" =~ ^[A-Za-z0-9_-]{1,20}$ ]] \
+            || { echo "::error::Kernel Branding: huruf, angka, _ atau -, maks. 20"; exit 1; }
+          [[ -z "$REVISION" || "$REVISION" =~ ^r[0-9]+$ ]] \
+            || { echo "::error::Build Revision: r + angka, mis. r1"; exit 1; }
+          [[ "$SUKISU_BRANCH" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
+            || { echo "::error::SukiSU branch tidak valid: $SUKISU_BRANCH"; exit 1; }
+          [[ "$SUSFS_BRANCH" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
+            || { echo "::error::SUSFS branch tidak valid: $SUSFS_BRANCH"; exit 1; }
+
+      - name: Siapkan runner & ruang disk / prepare runner & disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex cpio curl git patch python3 rsync tar unzip zip zstd \
+            libssl-dev libelf-dev zlib1g-dev
+          # Install Google repo tool
+          sudo curl -fsSL "https://storage.googleapis.com/git-repo-downloads/repo" -o /usr/local/bin/repo
+          sudo chmod a+rx /usr/local/bin/repo
+          # Swap file for ThinLTO linking
+          if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')" -ge 12 ]; then
+            SWAP_PATH=/mnt/swapfile
+          else
+            SWAP_PATH=/swapfile
+          fi
+          sudo swapoff -a || true
+          sudo fallocate -l 10G "$SWAP_PATH" && sudo chmod 600 "$SWAP_PATH" \
+            && sudo mkswap -q "$SWAP_PATH" && sudo swapon "$SWAP_PATH"
+          df -h / /mnt 2>/dev/null || df -h /
+          free -h
+
+      - name: Sync AOSP Kleaf manifest & MTK_kernel_modules (6.12)
+        run: |
+          set -euo pipefail
+          KLEAF_WS="${{ runner.temp }}/kernel-kleaf"
+          mkdir -p "$KLEAF_WS/.repo/local_manifests"
+          cd "$KLEAF_WS"
+
+          git config --global user.name "rock-ci"
+          git config --global user.email "rock-ci@users.noreply.github.com"
+          git config --global color.ui false
+
+          repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android16-6.12
+
+          # Skip AOSP kernel/common (replaced with this repo) and pull Asmodeus7999/MTK_kernel_modules (6.12)
+          cat > .repo/local_manifests/rock.xml <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remote name="asmodeus" fetch="https://github.com/Asmodeus7999/" />
+            <remove-project name="kernel/common" />
+            <project path="vendor/mediatek/kernel_modules"
+                     name="MTK_kernel_modules"
+                     remote="asmodeus"
+                     revision="6.12" />
+          </manifest>
+          XML
+
+          for attempt in 1 2 3; do
+            if repo sync -c --no-tags --fail-fast -j"$(nproc)"; then
+              break
+            fi
+            [ "$attempt" -lt 3 ] || { echo "::error::repo sync failed after 3 attempts"; exit 1; }
+            echo "repo sync failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
+
+          # Place the checked-out repository at common/
+          rm -rf "$KLEAF_WS/common"
+          cp -a "${{ github.workspace }}" "$KLEAF_WS/common"
+          echo "KLEAF_WS=$KLEAF_WS" >> "$GITHUB_ENV"
+          df -h /
+
+      - name: Build kernel (SukiSU + KPM + SUSFS)
+        id: build
+        env:
+          OUT: ${{ github.workspace }}/out
+          WORK: ${{ runner.temp }}/work
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/build_rock_sukisu.sh
+          RELEASE_DATE="$(TZ=WIB-7 date +%y.%m.%d)"
+          export RELEASE_DATE
+          bash scripts/ci/build_rock_sukisu.sh
+
+      - name: Ringkasan / step summary
+        id: meta
+        if: always() && hashFiles('out/build.env') != ''
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source out/build.env
+          echo "release_tag=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Rock Kernel Builder — ${RELEASE_NAME}
+
+          | Komponen / Component | Detail |
+          |---|---|
+          | Device | Xiaomi POCO M5 / Redmi 11 Prime 4G (\`rock\` / \`MT6789\`) |
+          | Kernel | Linux \`${LINUX_VERSION}\` (\`android16-6.12\`, Kleaf LTO=\`${LTO_MODE}\`) |
+          | Variant | \`${VARIANT}\` |
+          | SukiSU-Nova | \`${SUKISU_BRANCH}\` (\`${SUKISU_COMMIT}\`) — \`${SUKISU_VERSION_FULL}\` (\`${SUKISU_VERSION}\`) |
+          | KPM | \`${KPM_STATUS}\` |
+          | SUSFS | \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`) |
+          | AnyKernel3 ZIP | \`${ZIP}\` |
+          | ZIP SHA256 | \`${ZIP_SHA256}\` |
+          | Dist Bundle | \`${DIST_TAR}\` |
+          | Manager APK | \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`) |
+          EOF
+
+      - name: Upload 1 - AnyKernel3 ZIP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1-KERNEL-${{ inputs.brand_name }}-rock
+          path: out/1-KERNEL_*.zip
+          retention-days: 30
+
+      - name: Upload 2 - Kleaf Dist (Image, DTBs, .ko modules)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-DIST-${{ inputs.brand_name }}-rock
+          path: out/2-DIST_*.tar.gz
+          retention-days: 30
+
+      - name: Upload 3 - SukiSU Manager APK
+        if: success() && hashFiles('out/3-MANAGER_*.apk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-MANAGER-SukiSU
+          path: out/3-MANAGER_*.apk
+          retention-days: 30
+
+      - name: Upload build info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-info
+          path: |
+            out/build.env
+            out/rock_resolved.config
+            out/stage.txt
+            out/error.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  release:
+    name: Terbit / publish (${{ inputs.release_type }})
+    needs: build
+    if: ${{ success() && inputs.release_type != 'CI' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TYPE: ${{ inputs.release_type }}
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Terbitkan rilis / publish GitHub release
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source artifacts/build.env
+          mkdir -p release-files
+          mv artifacts/1-KERNEL_*.zip release-files/
+          mv artifacts/2-DIST_*.tar.gz release-files/
+          if ls artifacts/3-MANAGER_*.apk >/dev/null 2>&1; then
+            mv artifacts/3-MANAGER_*.apk release-files/
+          fi
+          (cd release-files && sha256sum -- * > checksums.txt)
+
+          cat > notes.md <<EOF
+          ## ${RELEASE_NAME} (\`${VARIANT}\`)
+
+          - **Device:** Xiaomi POCO M5 / Redmi 11 Prime 4G (\`rock\` / \`MT6789\`)
+          - **Kernel:** Linux \`${LINUX_VERSION}\` (\`android16-6.12\`, Kleaf LTO=\`${LTO_MODE}\`)
+          - **SukiSU-Nova:** \`${SUKISU_BRANCH}\` (\`${SUKISU_COMMIT}\`) — \`${SUKISU_VERSION_FULL}\`
+          - **KPM:** \`${KPM_STATUS}\`
+          - **SUSFS:** \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`)
+          - **Manager APK:** \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`)
+          - **Build Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          ### SHA256 Checksums
+          \`\`\`
+          $(cat release-files/checksums.txt)
+          \`\`\`
+          EOF
+
+          if gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Rilis $RELEASE sudah ada. Gunakan Build Revision baru."
+            exit 1
+          fi
+
+          MODE=(--prerelease)
+          [ "$RELEASE_TYPE" = "Release" ] && MODE=(--latest)
+          gh release create "$RELEASE" release-files/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            "${MODE[@]}" \
+            --title "${RELEASE_NAME} (${VARIANT})" \
+            --notes-file notes.md
