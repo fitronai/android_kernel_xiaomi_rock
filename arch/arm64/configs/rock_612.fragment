@@ -519,3 +519,7 @@ CONFIG_ANDROID_BINDER_IPC_RUST=m
 
 # Prevent legacy MTK 5.10 drivers from instant-panicking on UBSAN brk #0x5512 traps (log warnings instead)
 # CONFIG_UBSAN_TRAP is not set
+
+# ZRAM extra compression backends (native 6.12)
+CONFIG_ZRAM_BACKEND_LZ4HC=y
+CONFIG_ZRAM_BACKEND_LZ4KD=y
