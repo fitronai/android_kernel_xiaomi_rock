@@ -523,3 +523,8 @@ CONFIG_ANDROID_BINDER_IPC_RUST=m
 # ZRAM extra compression backends (native 6.12)
 CONFIG_ZRAM_BACKEND_LZ4HC=y
 CONFIG_ZRAM_BACKEND_LZ4KD=y
+
+# Netfilter TTL/HL mangling (tethering/hotspot bypass)
+CONFIG_IP_NF_TARGET_TTL=y
+CONFIG_IP6_NF_TARGET_HL=y
+CONFIG_IP6_NF_MATCH_HL=y
