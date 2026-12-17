@@ -56,6 +56,14 @@ on:
         description: "SukiSU kernel /system/etc/hosts redirect (CONFIG_KSU_HOSTSREDIRECT)"
         type: boolean
         default: true
+      use_nomount:
+        description: "NoMount VFS path redirection (maxsteeel/nomount)"
+        type: boolean
+        default: true
+      nomount_ref:
+        description: "NoMount tag / branch / commit"
+        type: string
+        default: "v2.3.1"
 
 permissions:
   contents: read
@@ -82,6 +90,8 @@ jobs:
       LTO_MODE: ${{ inputs.lto_mode }}
       USE_BBR: ${{ inputs.use_bbr }}
       USE_HOSTS_REDIRECT: ${{ inputs.use_hosts_redirect }}
+      USE_NOMOUNT: ${{ inputs.use_nomount }}
+      NOMOUNT_REF: ${{ inputs.nomount_ref }}
     steps:
       - name: Checkout kernel source
         uses: actions/checkout@v4
@@ -100,6 +110,8 @@ jobs:
             || { echo "::error::SukiSU branch tidak valid: $SUKISU_BRANCH"; exit 1; }
           [[ "$SUSFS_BRANCH" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
             || { echo "::error::SUSFS branch tidak valid: $SUSFS_BRANCH"; exit 1; }
+          [[ "$NOMOUNT_REF" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
+            || { echo "::error::NoMount ref tidak valid: $NOMOUNT_REF"; exit 1; }
 
       - name: Siapkan runner & ruang disk / prepare runner & disk space
         run: |
@@ -255,6 +267,7 @@ jobs:
           | SukiSU-Nova | \`${SUKISU_BRANCH}\` (\`${SUKISU_COMMIT}\`) — \`${SUKISU_VERSION_FULL}\` (\`${SUKISU_VERSION}\`) |
           | KPM | \`${KPM_STATUS}\` |
           | SUSFS | \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`) |
+          | NoMount | \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`) |
           | AnyKernel3 ZIP | \`${ZIP}\` |
           | ZIP SHA256 | \`${ZIP_SHA256}\` |
           | Dist Bundle | \`${DIST_TAR}\` |
@@ -283,6 +296,14 @@ jobs:
         with:
           name: 3-MANAGER-SukiSU
           path: out/3-MANAGER_*.apk
+          retention-days: 30
+
+      - name: Upload 4 - NoMount Module
+        if: success() && hashFiles('out/4-NOMOUNT-MODULE_*.zip') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4-NOMOUNT-MODULE
+          path: out/4-NOMOUNT-MODULE_*.zip
           retention-days: 30
 
       - name: Upload build info
@@ -326,6 +347,9 @@ jobs:
           if ls artifacts/3-MANAGER_*.apk >/dev/null 2>&1; then
             mv artifacts/3-MANAGER_*.apk release-files/
           fi
+          if ls artifacts/4-NOMOUNT-MODULE_*.zip >/dev/null 2>&1; then
+            mv artifacts/4-NOMOUNT-MODULE_*.zip release-files/
+          fi
           (cd release-files && sha256sum -- * > checksums.txt)
 
           cat > notes.md <<EOF
@@ -336,6 +360,8 @@ jobs:
           - **SukiSU-Nova:** \`${SUKISU_BRANCH}\` (\`${SUKISU_COMMIT}\`) — \`${SUKISU_VERSION_FULL}\`
           - **KPM:** \`${KPM_STATUS}\`
           - **SUSFS:** \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`)
+          - **NoMount:** \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`)
+          - **Features:** Unicode bypass fix, reduce_cache_pressure (50), ZRAM LZ4KD/LZ4HC, Netfilter TTL/HL, KSU Hosts Redirect
           - **Manager APK:** \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`)
           - **Build Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 

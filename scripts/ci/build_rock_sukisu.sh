@@ -31,6 +31,9 @@ SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android16-6.12}"
 LTO_MODE="${LTO_MODE:-thin}"
 USE_BBR="${USE_BBR:-false}"
 USE_HOSTS_REDIRECT="${USE_HOSTS_REDIRECT:-true}"
+USE_NOMOUNT="${USE_NOMOUNT:-true}"
+NOMOUNT_REPO="${NOMOUNT_REPO:-https://github.com/maxsteeel/nomount.git}"
+NOMOUNT_REF="${NOMOUNT_REF:-v2.3.1}"
 
 ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/Asmodeus7999/AnyKernel3.git}"
 ANYKERNEL_BRANCH="${ANYKERNEL_BRANCH:-rock}"
@@ -62,6 +65,7 @@ log "Target kernel version: $LINUX_VERSION (rock / android16-6.12)"
 VARIANT="SukiSU"
 [ "$USE_KPM" = "true" ] && VARIANT="${VARIANT}+KPM"
 [ "$USE_SUSFS" = "true" ] && VARIANT="${VARIANT}+SUSFS"
+[ "$USE_NOMOUNT" = "true" ] && VARIANT="${VARIANT}+NoMount"
 
 # ---------------------------------------------------------------------------
 # 1. Integrate SukiSU (builtin) into common/drivers/kernelsu (Kleaf-safe copy)
@@ -216,6 +220,49 @@ PY
 fi
 
 # ---------------------------------------------------------------------------
+# 2b. Integrate NoMount VFS (maxsteeel/nomount, Kleaf-safe real copy)
+# ---------------------------------------------------------------------------
+NOMOUNT_COMMIT="-"
+if [ "$USE_NOMOUNT" = "true" ]; then
+  group "Integrate NoMount ($NOMOUNT_REF)"
+  NM_CLONE="$WORK/NoMount"
+  rm -rf "$NM_CLONE"
+  retry git clone "$NOMOUNT_REPO" "$NM_CLONE"
+  git -C "$NM_CLONE" checkout "$NOMOUNT_REF"
+  NOMOUNT_COMMIT="$(git -C "$NM_CLONE" rev-parse --short=12 HEAD)"
+  NM_COUNT="$(git -C "$NM_CLONE" rev-list --count HEAD 2>/dev/null || echo '0')"
+
+  NM_DST="$COMMON_DIR/fs/nomount"
+  rm -rf "$NM_DST"
+  cp -aL "$NM_CLONE/kernel/src" "$NM_DST"
+  rm -rf "$NM_DST/.git" "$NM_DST/BUILD.bazel" "$NM_DST/WORKSPACE"
+
+  # Stamp NOMOUNT_COMMIT_COUNT and disable -Werror on nomount.o for 6.12 Clang compatibility
+  {
+    echo ""
+    echo "ccflags-y += -DNOMOUNT_COMMIT_COUNT=\\\"${NM_COUNT}\\\" -Wno-error"
+    echo "CFLAGS_REMOVE_nomount.o += -Werror"
+  } >> "$NM_DST/Makefile"
+
+  grep -q "nomount" "$COMMON_DIR/fs/Makefile" \
+    || printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> "$COMMON_DIR/fs/Makefile"
+
+  if ! grep -q 'source "fs/nomount/Kconfig"' "$COMMON_DIR/fs/Kconfig"; then
+    python3 - "$COMMON_DIR/fs/Kconfig" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+idx = max(i for i, l in enumerate(lines) if l.strip() == "endmenu")
+lines.insert(idx, 'source "fs/nomount/Kconfig"\n')
+p.write_text("".join(lines), encoding="utf-8")
+PY
+  fi
+  log "NoMount integrated: $NOMOUNT_REF ($NOMOUNT_COMMIT, count=$NM_COUNT)"
+  endg
+fi
+
+# ---------------------------------------------------------------------------
 # 3. Configure rock_612.fragment (merged on top of gki_defconfig by Kleaf)
 # ---------------------------------------------------------------------------
 group "Configure arch/arm64/configs/rock_612.fragment"
@@ -264,6 +311,9 @@ sed -i -E "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"-${BRAND}-${REVISION}
       echo "CONFIG_KSU_HACK_ARM64_BRANCH_LINK=y"
     fi
   fi
+  if [ "$USE_NOMOUNT" = "true" ]; then
+    echo "CONFIG_NOMOUNT=y"
+  fi
   if [ "$USE_BBR" = "true" ]; then
     echo "CONFIG_TCP_CONG_ADVANCED=y"
     echo "CONFIG_TCP_CONG_BBR=y"
@@ -306,6 +356,7 @@ if [ -n "$DOTCONFIG" ] && [ -f "$DOTCONFIG" ]; then
   log "Checking resolved config: $DOTCONFIG"
   REQUIRED=(CONFIG_KSU=y CONFIG_ZRAM_BACKEND_LZ4KD=y CONFIG_IP_NF_TARGET_TTL=y CONFIG_IP6_NF_TARGET_HL=y)
   [ "$USE_HOSTS_REDIRECT" = "true" ] && grep -q "config KSU_HOSTSREDIRECT" "$KSU_DST/Kconfig" && REQUIRED+=(CONFIG_KSU_HOSTSREDIRECT=y)
+  [ "$USE_NOMOUNT" = "true" ] && REQUIRED+=(CONFIG_NOMOUNT=y)
   [ "$USE_KPM" = "true" ] && REQUIRED+=(CONFIG_KPM=y CONFIG_KALLSYMS=y CONFIG_KALLSYMS_ALL=y)
   if [ "$USE_SUSFS" = "true" ]; then
     REQUIRED+=(CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_MAP=y)
@@ -448,6 +499,34 @@ else
 fi
 endg
 
+NOMOUNT_ZIP=""
+if [ "$USE_NOMOUNT" = "true" ]; then
+  group "Fetch NoMount companion module ZIP ($NOMOUNT_REF)"
+  if curl -fsSL "https://api.github.com/repos/maxsteeel/nomount/releases/tags/${NOMOUNT_REF}" -o "$WORK/nomount-rel.json" \
+     || curl -fsSL "https://api.github.com/repos/maxsteeel/nomount/releases/latest" -o "$WORK/nomount-rel.json"; then
+    read -r NM_NAME NM_URL < <(
+      python3 - "$WORK/nomount-rel.json" <<'PY'
+import json, sys
+rel = json.load(open(sys.argv[1], encoding="utf-8"))
+for a in rel.get("assets", []):
+    if a.get("name", "").endswith(".zip"):
+        print(a["name"], a["browser_download_url"])
+        sys.exit(0)
+print("", "")
+PY
+    )
+    if [ -n "${NM_URL:-}" ]; then
+      NOMOUNT_ZIP="4-NOMOUNT-MODULE_${NM_NAME}"
+      retry curl -fsSL "$NM_URL" -o "$OUT/$NOMOUNT_ZIP" \
+        && log "Downloaded NoMount module: $NOMOUNT_ZIP" \
+        || { echo "::warning::Failed to download NoMount module ZIP"; NOMOUNT_ZIP=""; }
+    fi
+  else
+    echo "::warning::Could not query NoMount releases API"
+  fi
+  endg
+fi
+
 # ---------------------------------------------------------------------------
 # 8. Write build.env metadata (shell-quoted for safe `source out/build.env`)
 # ---------------------------------------------------------------------------
@@ -471,6 +550,10 @@ DIST_SHA256="$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
   printf 'SUSFS_BRANCH=%q\n' "$SUSFS_BRANCH"
   printf 'SUSFS_VERSION=%q\n' "$SUSFS_VERSION"
   printf 'SUSFS_COMMIT=%q\n' "$SUSFS_COMMIT"
+  printf 'USE_NOMOUNT=%q\n' "$USE_NOMOUNT"
+  printf 'NOMOUNT_REF=%q\n' "$NOMOUNT_REF"
+  printf 'NOMOUNT_COMMIT=%q\n' "$NOMOUNT_COMMIT"
+  printf 'NOMOUNT_ZIP=%q\n' "${NOMOUNT_ZIP:-none}"
   printf 'USE_BBR=%q\n' "$USE_BBR"
   printf 'ZIP=%q\n' "$ZIP_NAME"
   printf 'ZIP_SHA256=%q\n' "$ZIP_SHA256"
