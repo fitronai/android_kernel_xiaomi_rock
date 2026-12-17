@@ -22,6 +22,7 @@ Ringkasan cepat path, URL, perintah build, dan gotcha khusus kernel 6.12 Kleaf a
   - `.github/workflows/build-kernel.yml`
   - `scripts/ci/build_rock_sukisu.sh`
   - `scripts/ci/anykernel.sh`
+  - `scripts/ci/repack_ak3_from_dist.sh` (repack 3-stage AK3: `boot` + `vendor_boot` + `vendor_dlkm` EROFS)
 
 ## 3. Upstream URLs & Branches
 - **AOSP Kleaf manifest:** `https://android.googlesource.com/kernel/manifest` (`-b common-android16-6.12`)

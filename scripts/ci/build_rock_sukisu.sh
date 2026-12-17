@@ -126,23 +126,7 @@ for rel in ("kbuild-config/cflags.mk", "Makefile", "Kbuild"):
             f.write_text(txt, encoding="utf-8")
             print(f"[+] Patched -g0 -> -g in {rel} for 6.12 gendwarfksyms")
 
-# 2) Avoid static/extern mismatch on ksu_selinux_hide_enabled if present
-for rel, old, new in (
-    ("feature/selinux_hide.c",
-     "static bool ksu_selinux_hide_enabled __read_mostly = true;",
-     "bool ksu_selinux_hide_enabled __read_mostly = true;"),
-    ("downstream/slow_avc_audit_defs.h",
-     "static bool ksu_selinux_hide_enabled;",
-     "extern bool ksu_selinux_hide_enabled;"),
-):
-    f = ksu_dst / rel
-    if f.exists():
-        txt = f.read_text(encoding="utf-8")
-        if old in txt:
-            f.write_text(txt.replace(old, new), encoding="utf-8")
-            print(f"[+] Fixed symbol linkage in {rel}")
-
-# 3) Downgrade resolve_btfids --fatal_warnings (SukiSU unity build can emit duplicate BTF type warnings)
+# 2) Downgrade resolve_btfids --fatal_warnings (SukiSU unity build can emit duplicate BTF type warnings)
 for rel in ("scripts/Makefile.btf", "scripts/link-vmlinux.sh"):
     f = common / rel
     if f.exists():
