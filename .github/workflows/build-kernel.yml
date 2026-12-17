@@ -52,6 +52,10 @@ on:
         description: "TCP BBR + FQ default"
         type: boolean
         default: false
+      use_hosts_redirect:
+        description: "SukiSU kernel /system/etc/hosts redirect (CONFIG_KSU_HOSTSREDIRECT)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -77,6 +81,7 @@ jobs:
       SUSFS_BRANCH: ${{ inputs.susfs_branch }}
       LTO_MODE: ${{ inputs.lto_mode }}
       USE_BBR: ${{ inputs.use_bbr }}
+      USE_HOSTS_REDIRECT: ${{ inputs.use_hosts_redirect }}
     steps:
       - name: Checkout kernel source
         uses: actions/checkout@v4

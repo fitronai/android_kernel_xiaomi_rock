@@ -30,6 +30,7 @@ SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android16-6.12}"
 
 LTO_MODE="${LTO_MODE:-thin}"
 USE_BBR="${USE_BBR:-false}"
+USE_HOSTS_REDIRECT="${USE_HOSTS_REDIRECT:-true}"
 
 ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/Asmodeus7999/AnyKernel3.git}"
 ANYKERNEL_BRANCH="${ANYKERNEL_BRANCH:-rock}"
@@ -228,6 +229,9 @@ sed -i -E "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"-${BRAND}-${REVISION}
   echo ""
   echo "# === SukiSU-Nova (CI generated) ==="
   echo "CONFIG_KSU=y"
+  if [ "$USE_HOSTS_REDIRECT" = "true" ] && grep -q "config KSU_HOSTSREDIRECT" "$KSU_DST/Kconfig"; then
+    echo "CONFIG_KSU_HOSTSREDIRECT=y"
+  fi
   echo "CONFIG_TMPFS_XATTR=y"
   echo "CONFIG_TMPFS_POSIX_ACL=y"
   if [ "$USE_KPM" = "true" ]; then
@@ -300,7 +304,8 @@ group "Verify resolved .config"
 DOTCONFIG="$(find "$KLEAF_WS/bazel-bin/common" -name '.config' 2>/dev/null | head -n 1 || true)"
 if [ -n "$DOTCONFIG" ] && [ -f "$DOTCONFIG" ]; then
   log "Checking resolved config: $DOTCONFIG"
-  REQUIRED=(CONFIG_KSU=y)
+  REQUIRED=(CONFIG_KSU=y CONFIG_ZRAM_BACKEND_LZ4KD=y CONFIG_IP_NF_TARGET_TTL=y CONFIG_IP6_NF_TARGET_HL=y)
+  [ "$USE_HOSTS_REDIRECT" = "true" ] && grep -q "config KSU_HOSTSREDIRECT" "$KSU_DST/Kconfig" && REQUIRED+=(CONFIG_KSU_HOSTSREDIRECT=y)
   [ "$USE_KPM" = "true" ] && REQUIRED+=(CONFIG_KPM=y CONFIG_KALLSYMS=y CONFIG_KALLSYMS_ALL=y)
   if [ "$USE_SUSFS" = "true" ]; then
     REQUIRED+=(CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_MAP=y)
