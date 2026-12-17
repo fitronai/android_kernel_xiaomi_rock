@@ -1,28 +1,36 @@
 # Quick Reference / Shortcut Notes (`android_kernel_xiaomi_rock` 6.12)
 
-Ringkasan cepat path, URL, perintah build, dan gotcha khusus kernel 6.12 Kleaf agar tidak perlu scan ulang repo/upstream.
+Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus kernel 6.12 Kleaf agar tidak perlu scan ulang repo/upstream.
 
-## 1. Repo & Device
-- **Device:** Xiaomi POCO M5 (`stone`) / Redmi 11 Prime 4G (`rock`) — MediaTek Helio G99 (`MT6789`)
-- **Kernel:** Linux `6.12.97` (`BRANCH=android16-6.12`, branch lokal `6.12`, boot header v4)
-- **Remotes:**
-  - `origin`: `https://github.com/fitronai/android_kernel_xiaomi_rock`
+## 1. Repo, Device & Toolchain
+- **Device:** Xiaomi POCO M5 (`stone`) / Redmi 11 Prime 4G (`rock`) — MediaTek Helio G99 (`MT6789`), A/B slot (`IS_SLOT_DEVICE=1`), boot header v4
+- **Kernel:** Linux `6.12.97` (`BRANCH=android16-6.12`, branch lokal `6.12`)
+- **Toolchain (hermetic Kleaf, `build.config.constants`):**
+  - Clang: AOSP Prebuilt **Clang 19.0.1 (`r536225`)**, `LLD 19.0.1`
+  - Rust: `1.82.0.p2` (`CONFIG_RUST=y`, `CONFIG_ASHMEM_RUST=y`, `CONFIG_ANDROID_BINDER_IPC_RUST=m`)
+- **Remotes & Auth:**
+  - `origin`: `https://github.com/fitronai/android_kernel_xiaomi_rock` (default branch `6.12`)
   - `upstream`: `https://github.com/Asmodeus7999/android_kernel_xiaomi_rock.git`
+  - `GH_TOKEN` (Codespace env) sudah aktif dengan scope `repo` & `workflow` → bisa langsung `gh workflow run` / `gh run view` / `gh run download`.
 
 ## 2. Key Paths di Workspace
 - `Makefile` — versi kernel (`6.12.97`)
+- `build.config.constants` — versi Clang (`r536225`) & Rust (`1.82.0.p2`)
 - `BUILD.bazel` (baris ~3400+) — target Kleaf: `//common:rock`, `//common:rock_modules_install`, `//common:rock_dist_files`, `//common:rock_dist` (`check_defconfig = "disabled"`)
 - `build.config.rock.kleaf` — env Kleaf (`KLEAF_BUILD=1`, MTK connectivity & Mali Valhall GPU)
-- `build.config.rock` — config non-Kleaf (referensi `EXT_MODULES` & env)
 - `arch/arm64/configs/gki_defconfig` — base GKI (sudah aktif: `CONFIG_KALLSYMS_ALL=y`, `CONFIG_KPROBES=y`, `CONFIG_CFI_CLANG=y`, `CONFIG_MODVERSIONS=y`)
 - `arch/arm64/configs/rock_612.fragment` — fragment device yang di-merge otomatis oleh Kleaf (`pre_defconfig_fragments`)
 - `scripts/Makefile.btf` (baris 24) — `resolve-btfids-flags-$(CONFIG_WERROR) += --fatal_warnings`
-- `.gitignore` — baris 13 mengabaikan `.*`; baris 186–188 sudah membuka `!.github/` dan `!.github/**`
+- `.gitignore` — baris 13 mengabaikan `.*`; baris 186–188 membuka `!.github/` dan `!.github/**`
 - CI files:
-  - `.github/workflows/build-kernel.yml`
-  - `scripts/ci/build_rock_sukisu.sh`
-  - `scripts/ci/anykernel.sh`
-  - `scripts/ci/repack_ak3_from_dist.sh` (repack 3-stage AK3: `boot` + `vendor_boot` + `vendor_dlkm` EROFS)
+  - `.github/workflows/build-kernel.yml` — workflow CI/Pre-Release/Release + trimmed sync + Bazel cache (`~/.cache/bazel-disk` & `~/.cache/bazel-repo`, auto-prune ≤ 3.5 GB)
+  - `scripts/ci/build_rock_sukisu.sh` — integrasi SukiSU `builtin` + SUSFS + KPM + build Kleaf + packaging
+  - `scripts/ci/anykernel.sh` — template AK3 minimal (untuk artifact `1-KERNEL`)
+  - `scripts/ci/repack_ak3_from_dist.sh` — repack **3-stage AK3 lengkap** (`boot` + `vendor_boot` + `vendor_dlkm` EROFS) dari `2-DIST_*.tar.gz`
+- File lokal di root workspace (jangan di-commit ke git):
+  - `UndergroundKernel-6.12.97-KSUNext-AK3.zip` — template AK3 3-stage asli (backup)
+  - `UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS-AK3.zip` — hasil repack 3-stage terverifikasi
+  - `3-MANAGER_SukiSU_Nova_v3.0.0_35000-release.apk` — Manager APK
 
 ## 3. Upstream URLs & Branches
 - **AOSP Kleaf manifest:** `https://android.googlesource.com/kernel/manifest` (`-b common-android16-6.12`)
@@ -37,33 +45,58 @@ Ringkasan cepat path, URL, perintah build, dan gotcha khusus kernel 6.12 Kleaf a
   - Assets penting: `kptools-linux`, `kpimg`, `patch_linux`, `kpm-android16-6.12.ko`
 - **ShirkNeko reference CI:** `https://git.zako.shirkneko.top:20004/shirkneko/GKI_KernelSU_SUSFS`
 - **SUSFS 6.12 (simonpunk):** `https://gitlab.com/simonpunk/susfs4ksu.git` (`-b gki-android16-6.12`)
-  - Patch: `kernel_patches/50_add_susfs_in_gki-android16-6.12.patch` (sudah diverifikasi `--dry-run` bersih di 6.12.97)
-- **Referensi style workflow:** `https://github.com/cogan17/Cogan-Kernel` (`.github/workflows/build-kernel.yml`, `kernel/build.sh`)
+  - Patch: `kernel_patches/50_add_susfs_in_gki-android16-6.12.patch` (terverifikasi bersih di 6.12.97, `v2.4.0`)
+- **Referensi workflow & optimasi CI:** `https://github.com/cogan17/Cogan-Kernel`, `https://github.com/WildKernels/GKI_KernelSU_SUSFS`
 
-## 4. Build & Patch Flow (Kleaf 6.12)
+## 4. Build, Optimasi CI & Repack 3-Stage AK3
+- **Trigger workflow via CLI:**
+  ```bash
+  gh workflow run build-kernel.yml --repo fitronai/android_kernel_xiaomi_rock --ref 6.12 \
+    -f release_type=CI -f brand_name=Underground -f sukisu_branch=builtin \
+    -f use_kpm=true -f use_susfs=true -f susfs_branch=gki-android16-6.12 -f lto_mode=thin -f use_bbr=false
+  ```
 - **Perintah build Kleaf:**
   ```bash
-  tools/bazel run --config=local --lto=thin --allow_undeclared_modules //common:rock_dist
+  tools/bazel run --disk_cache=~/.cache/bazel-disk --repository_cache=~/.cache/bazel-repo \
+    --config=local --lto=thin --allow_undeclared_modules //common:rock_dist
   ```
-- **Output Kleaf:**
-  - `out/rock/dist/`: `Image`, `Image.gz`, `rock.dtb`, `mt6789.dtb`, `vmlinux`, `System.map`, `Module.symvers`, out-of-tree `.ko`
-  - `bazel-bin/common/rock/modules_staging_dir.tar.gz`: in-tree `.ko`
-  - `bazel-bin/common/**/out_dir/.config`: resolved `.config`
+  *(Tambahkan `--config=fast` saat `lto_mode=none` untuk tes cepat.)*
+- **Optimasi `repo sync` (terverifikasi terhadap `bazel.MODULE.bazel`):**
+  - 22 proyek AOSP tak terpakai (GBL/Fuchsia/crates-io/recovery/ltp/common-modules virtual) sudah dibuang lewat `<remove-project>` di `rock.xml`.
+  - Pakai `http.lowSpeedLimit 1000`, `http.lowSpeedTime 60`, dan `--no-clone-bundle --optimized-fetch --prune --jobs-network=8`.
 - **KPM post-build (wajib di `Image` uncompressed):**
   ```bash
   kptools-linux -p -s 123 -i Image -k kpimg -o oImage   # fallback: ./patch_linux
-  mv -f oImage Image
-  gzip -n -k -f -9 Image
+  mv -f oImage Image && gzip -n -k -f -9 Image
   ```
+- **Struktur & Repack 3-Stage AK3 (`UndergroundKernel`):**
+  - Stage 1 (`boot`): `Image.gz`
+  - Stage 2 (`vendor_boot`): `vendor_boot_dtb` (`mt6789.dtb`) + 194 `.ko` + `depmod` (`/lib/modules/`)
+  - Stage 3 (`vendor_dlkm`): `vendor_dlkm.img` EROFS (`mkfs.erofs -z lz4hc,9 -T 0 --all-root --mount-point=/vendor_dlkm`) dengan 192 `.ko` + `depmod` (`/vendor/lib/modules/`) + SELinux labels `u:object_r:vendor_file:s0` & `u:object_r:vendor_configs_file:s0`.
+  - Perintah repack (butuh paket `kmod` + `erofs-utils`):
+    ```bash
+    scripts/ci/repack_ak3_from_dist.sh \
+      --base-zip UndergroundKernel-6.12.97-KSUNext-AK3.zip \
+      --dist-tar <path/to/2-DIST_*.tar.gz> \
+      --out-zip UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS-AK3.zip \
+      --kernel-string "UndergroundKernel+ 6.12.97 (rock) SukiSU+KPM+SUSFS"
+    ```
 
-## 5. Gotchas Penting (Jangan Terulang)
-1. **Bazel symlink boundary:** `SukiSU/kernel` punya symlink `include/uapi -> ../uapi` dan `setup.sh` membuat symlink `drivers/kernelsu` keluar `common/`. Untuk Kleaf, salin nyata dengan `cp -aL SukiSU/kernel common/drivers/kernelsu` lalu hapus `.git`, `BUILD.bazel`, `WORKSPACE`.
-2. **Versi SukiSU di sandbox Bazel:** `kbuild-config/version.mk` memanggil `git`/`curl` yang bisa gagal di sandbox; stamp langsung `KSU_VERSION` & `KSU_VERSION_FULL` sebelum `tools/bazel`.
-3. **6.12 `gendwarfksyms` error:** `drivers/kernelsu/kbuild-config/cflags.mk` memakai `-g0` pada `CFLAGS_core/init.o`, bikin `CONFIG_MODVERSIONS=y` gagal (`no debugging information`). Ganti `-g0` → `-g`.
-4. **6.12 `resolve_btfids` Error 255:** SukiSU unity build memicu warning duplicate BTF ID; hapus `--fatal_warnings` dari `scripts/Makefile.btf` (dan `scripts/link-vmlinux.sh` bila ada).
-5. **Kconfig SukiSU `builtin`:**
+## 5. Gotchas Penting (Terverifikasi dari Run #1–#3)
+1. **Bazel symlink boundary:** Salin `SukiSU/kernel` secara nyata dengan `cp -aL` (dereference `include/uapi -> ../uapi`) ke `common/drivers/kernelsu`, hapus `.git`/`BUILD.bazel`/`WORKSPACE`.
+2. **Versi SukiSU di sandbox Bazel:** Stamp `KSU_VERSION` & `KSU_VERSION_FULL` di `kbuild-config/version.mk` sebelum `tools/bazel`.
+3. **6.12 `gendwarfksyms` error:** Ganti `-g0` → `-g` di `drivers/kernelsu/kbuild-config/cflags.mk`.
+4. **6.12 `resolve_btfids` Error 255:** Hapus `--fatal_warnings` di `scripts/Makefile.btf` (dan `scripts/link-vmlinux.sh` bila ada).
+5. **JANGAN ubah `feature/selinux_hide.c`:** Di SukiSU `builtin` terbaru, `feature/selinux_hide_arm64.c` sudah mendefinisikan `static bool ksu_selinux_hide_enabled`; menghapus `static` di `selinux_hide.c` bikin compile error.
+6. **Kconfig SukiSU `builtin`:**
    - Dengan SUSFS: `CONFIG_KSU=y`, `CONFIG_KSU_SUSFS=y`, `CONFIG_KSU_SUSFS_INLINE_HOOK=y` (flag lama `CONFIG_KSU_MANUAL_HOOK` sudah dihapus).
    - Tanpa SUSFS: `# CONFIG_KSU_SUSFS is not set`, `CONFIG_KSU_HACK_ARM64_BRANCH_LINK=y`.
    - KPM: `CONFIG_KPM=y` (otomatis `select KALLSYMS` & `KALLSYMS_ALL`).
-6. **AnyKernel3 `rock`:** `device.name1=rock`, `device.name2=stone`, `BLOCK=boot`, `IS_SLOT_DEVICE=auto`, pakai `split_boot`/`flash_boot` + `Image.gz`.
-7. **Kecepatan Git di repo ini:** Tree punya ~91k file; hindari `git status` penuh tanpa path—pakai `git status -- <path>` atau `git check-ignore`.
+7. **Shell traps di CI:**
+   - Jangan pakai `sed` delimiter `|` untuk string yang mengandung `|` (`FEATURES_LINE`) → pakai Python `.replace()`.
+   - Tulis `build.env` dengan `printf '%q'` supaya aman di-`source` walau nilai punya spasi/kurung (`patched (kptools-linux kpm-ci)`).
+   - Hindari `gzip -dc | strings | grep -m1` di bawah `set -o pipefail` (exit 141 `SIGPIPE`) → pakai Python `gzip.open`.
+8. **Kecepatan Git di repo ini:** Tree punya ~91k file; selalu pakai `git status -s -- <path>` bukan `git status` penuh.
+
+## 6. Last Verified Good Build
+- **Run `#49947086823`** (sukses 39m52s, Bazel cache tersimpan): Linux `6.12.97-Underground-r3`, SukiSU `builtin` `5803ed42d107` (`35192`), SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string di `Image`), KPM `kptools-linux kpm-ci`, repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm` modul cocok `vermagic`).
