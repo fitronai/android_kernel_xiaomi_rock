@@ -9,6 +9,7 @@
 #     --out-zip  /path/to/output.zip \
 #     [--kernel-string "UndergroundKernel+ 6.12 (rock) SukiSU+KPM+SUSFS"]
 set -euo pipefail
+export PATH="$PATH:/sbin:/usr/sbin"
 
 BASE_ZIP=""
 DIST_TAR=""
@@ -50,8 +51,14 @@ tar -xzf "$DIST_TAR" -C "$DIST"
 
 [ -f "$DIST/Image.gz" ] || { echo "ERROR: Image.gz missing in dist tar" >&2; exit 1; }
 
-# Extract kernel release string from Image.gz (e.g. 6.12.97-Underground-r1)
-KVER="$(gzip -dc "$DIST/Image.gz" | strings | grep -E -m1 '^Linux version [0-9]+\.' | awk '{print $3}')"
+# Extract kernel release string from Image.gz (e.g. 6.12.97-Underground-r3) without SIGPIPE
+KVER="$(python3 - "$DIST/Image.gz" <<'PY'
+import gzip, re, sys
+data = gzip.open(sys.argv[1], "rb").read()
+m = re.search(rb"Linux version ([0-9]+\.[^\s\x00]+)", data)
+print(m.group(1).decode("ascii") if m else "")
+PY
+)"
 [ -n "$KVER" ] || { echo "ERROR: could not detect Linux version string from Image.gz" >&2; exit 1; }
 echo "[+] New kernel release: $KVER"
 
