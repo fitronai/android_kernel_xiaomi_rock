@@ -379,9 +379,14 @@ rm -rf "$AK3_DIR/.git" "$AK3_DIR/.github" "$AK3_DIR/README.md" "$AK3_DIR/LICENSE
 
 FEATURES_LINE="Linux ${LINUX_VERSION} | ${VARIANT} | LTO=${LTO_MODE}"
 KERNEL_STRING="${BRAND}-rock ${RELEASE} (${LINUX_VERSION}) ${VARIANT}"
-sed -e "s|__KERNEL_STRING__|${KERNEL_STRING}|g" \
-    -e "s|__FEATURES_LINE__|${FEATURES_LINE}|g" \
-    "$HERE/anykernel.sh" > "$AK3_DIR/anykernel.sh"
+python3 - "$HERE/anykernel.sh" "$AK3_DIR/anykernel.sh" "$KERNEL_STRING" "$FEATURES_LINE" <<'PY'
+import sys
+from pathlib import Path
+src, dst, kstr, fline = sys.argv[1:5]
+txt = Path(src).read_text(encoding="utf-8")
+txt = txt.replace("__KERNEL_STRING__", kstr).replace("__FEATURES_LINE__", fline)
+Path(dst).write_text(txt, encoding="utf-8")
+PY
 
 cp "$DIST_DIR/Image.gz" "$AK3_DIR/Image.gz"
 
@@ -439,33 +444,35 @@ fi
 endg
 
 # ---------------------------------------------------------------------------
-# 8. Write build.env metadata
+# 8. Write build.env metadata (shell-quoted for safe `source out/build.env`)
 # ---------------------------------------------------------------------------
+ZIP_SHA256="$(sha256sum "$OUT/$ZIP_NAME" | awk '{print $1}')"
+DIST_SHA256="$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
 {
-  echo "RELEASE=$RELEASE"
-  echo "RELEASE_NAME=${BRAND}-rock ${RELEASE}"
-  echo "LINUX_VERSION=$LINUX_VERSION"
-  echo "VARIANT=$VARIANT"
-  echo "BRAND=$BRAND"
-  echo "REVISION=$REVISION"
-  echo "LTO_MODE=$LTO_MODE"
-  echo "SUKISU_BRANCH=$SUKISU_BRANCH"
-  echo "SUKISU_COMMIT=$KSU_COMMIT"
-  echo "SUKISU_VERSION=$KSU_VERSION"
-  echo "SUKISU_VERSION_FULL=$KSU_VERSION_FULL"
-  echo "USE_KPM=$USE_KPM"
-  echo "KPM_STATUS=$KPM_STATUS"
-  echo "USE_SUSFS=$USE_SUSFS"
-  echo "SUSFS_BRANCH=$SUSFS_BRANCH"
-  echo "SUSFS_VERSION=$SUSFS_VERSION"
-  echo "SUSFS_COMMIT=$SUSFS_COMMIT"
-  echo "USE_BBR=$USE_BBR"
-  echo "ZIP=$ZIP_NAME"
-  echo "ZIP_SHA256=$(sha256sum "$OUT/$ZIP_NAME" | awk '{print $1}')"
-  echo "DIST_TAR=$DIST_TAR"
-  echo "DIST_SHA256=$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
-  echo "MANAGER_TAG=${MANAGER_TAG:-none}"
-  echo "MANAGER_APK=${MANAGER_APK:-none}"
+  printf 'RELEASE=%q\n' "$RELEASE"
+  printf 'RELEASE_NAME=%q\n' "${BRAND}-rock ${RELEASE}"
+  printf 'LINUX_VERSION=%q\n' "$LINUX_VERSION"
+  printf 'VARIANT=%q\n' "$VARIANT"
+  printf 'BRAND=%q\n' "$BRAND"
+  printf 'REVISION=%q\n' "$REVISION"
+  printf 'LTO_MODE=%q\n' "$LTO_MODE"
+  printf 'SUKISU_BRANCH=%q\n' "$SUKISU_BRANCH"
+  printf 'SUKISU_COMMIT=%q\n' "$KSU_COMMIT"
+  printf 'SUKISU_VERSION=%q\n' "$KSU_VERSION"
+  printf 'SUKISU_VERSION_FULL=%q\n' "$KSU_VERSION_FULL"
+  printf 'USE_KPM=%q\n' "$USE_KPM"
+  printf 'KPM_STATUS=%q\n' "$KPM_STATUS"
+  printf 'USE_SUSFS=%q\n' "$USE_SUSFS"
+  printf 'SUSFS_BRANCH=%q\n' "$SUSFS_BRANCH"
+  printf 'SUSFS_VERSION=%q\n' "$SUSFS_VERSION"
+  printf 'SUSFS_COMMIT=%q\n' "$SUSFS_COMMIT"
+  printf 'USE_BBR=%q\n' "$USE_BBR"
+  printf 'ZIP=%q\n' "$ZIP_NAME"
+  printf 'ZIP_SHA256=%q\n' "$ZIP_SHA256"
+  printf 'DIST_TAR=%q\n' "$DIST_TAR"
+  printf 'DIST_SHA256=%q\n' "$DIST_SHA256"
+  printf 'MANAGER_TAG=%q\n' "${MANAGER_TAG:-none}"
+  printf 'MANAGER_APK=%q\n' "${MANAGER_APK:-none}"
 } > "$OUT/build.env"
 
 cat "$OUT/build.env"
