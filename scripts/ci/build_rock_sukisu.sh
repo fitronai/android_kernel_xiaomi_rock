@@ -276,13 +276,18 @@ endg
 # ---------------------------------------------------------------------------
 group "Build //common:rock_dist (Kleaf LTO=$LTO_MODE)"
 BAZEL_CACHE="${BAZEL_DISK_CACHE:-$HOME/.cache/bazel-disk}"
-mkdir -p "$BAZEL_CACHE"
+BAZEL_REPO="${BAZEL_REPO_CACHE:-$HOME/.cache/bazel-repo}"
+mkdir -p "$BAZEL_CACHE" "$BAZEL_REPO"
+BAZEL_EXTRA_FLAGS=()
+[ "$LTO_MODE" = "none" ] && BAZEL_EXTRA_FLAGS+=(--config=fast)
 (
   cd "$KLEAF_WS"
   tools/bazel run \
     --disk_cache="$BAZEL_CACHE" \
+    --repository_cache="$BAZEL_REPO" \
     --config=local \
     --lto="$LTO_MODE" \
+    "${BAZEL_EXTRA_FLAGS[@]}" \
     --allow_undeclared_modules \
     //common:rock_dist
 )
@@ -316,6 +321,13 @@ endg
 # ---------------------------------------------------------------------------
 DIST_DIR="$KLEAF_WS/out/rock/dist"
 [ -f "$DIST_DIR/Image" ] || fail "Compiled Image not found in $DIST_DIR"
+
+# Probe SUSFS presence in compiled Image binary (WildKernels trick)
+if [ "$USE_SUSFS" = "true" ]; then
+  SUSFS_STRINGS="$(strings "$DIST_DIR/Image" | grep -c 'susfs:' || true)"
+  log "SUSFS binary probe in Image: $SUSFS_STRINGS log strings found"
+  [ "${SUSFS_STRINGS:-0}" -gt 0 ] || fail "SUSFS enabled in config, but no susfs strings found in Image!"
+fi
 
 KPM_STATUS="disabled"
 if [ "$USE_KPM" = "true" ]; then
