@@ -98,5 +98,7 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
    - Hindari `gzip -dc | strings | grep -m1` di bawah `set -o pipefail` (exit 141 `SIGPIPE`) → pakai Python `gzip.open`.
 8. **Kecepatan Git di repo ini:** Tree punya ~91k file; selalu pakai `git status -s -- <path>` bukan `git status` penuh.
 
-## 6. Last Verified Good Build
-- **Run `#49947086823`** (sukses 39m52s, Bazel cache tersimpan): Linux `6.12.97-Underground-r3`, SukiSU `builtin` `5803ed42d107` (`35192`), SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string di `Image`), KPM `kptools-linux kpm-ci`, repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm` modul cocok `vermagic`).
+## 6. Last Verified Good Build & Features Active
+- **Release [`v26.12.17-r4`](https://github.com/fitronai/android_kernel_xiaomi_rock/releases/tag/v26.12.17-r4)** (Run `#49972994866`, sukses 38m55s, Bazel cache aktif):
+  - Kernel: Linux `6.12.97-Underground-r4`, SukiSU `builtin` `5803ed42d107` (`35192`), `CONFIG_KSU_HOSTSREDIRECT=y`, SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string), KPM `kptools-linux kpm-ci`, **NoMount `v2.3.1`** (`dcd77d03e991`, 17 string + `4-NOMOUNT-MODULE`), **Unicode bypass fix** (`fs/unicode/utf8-norm.c`), **reduce_cache_pressure=50** (`fs/dcache.c`), **native 6.12 ZRAM `LZ4KD` + `LZ4HC`** (`drivers/block/zram/backend_lz4kd.c`), **Netfilter TTL/HL** (`IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`, `IP6_NF_MATCH_HL`).
+  - Repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm`, `zram.ko` terverifikasi `lz4kd=True` & `lz4hc=True`) diunggah langsung ke GitHub Release (`UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS+NoMount-AK3-v26.12.17-r4.zip`), tidak ditaruh di root repo.
