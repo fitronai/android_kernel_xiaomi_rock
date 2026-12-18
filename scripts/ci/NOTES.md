@@ -53,8 +53,11 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
   ```bash
   gh workflow run build-kernel.yml --repo fitronai/android_kernel_xiaomi_rock --ref 6.12 \
     -f release_type=CI -f brand_name=Underground -f sukisu_branch=builtin \
-    -f use_kpm=true -f use_susfs=true -f susfs_branch=gki-android16-6.12 -f lto_mode=thin -f use_bbr=false
+    -f use_kpm=true -f use_susfs=true -f susfs_branch=gki-android16-6.12 \
+    -f lto_mode=thin -f use_bbr=false -f use_zram_lz4kd=true \
+    -f use_netfilter_ttl_hl=true -f use_unicode_casefold_fix=true
   ```
+- Optional feature inputs (all default to `true`): `use_zram_lz4kd`, `use_netfilter_ttl_hl`, and `use_unicode_casefold_fix`. Set any to `false` to omit the backend/config or compile the original Unicode casefold path.
 - **Perintah build Kleaf:**
   ```bash
   tools/bazel run --disk_cache=~/.cache/bazel-disk --repository_cache=~/.cache/bazel-repo \
@@ -100,5 +103,5 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
 
 ## 6. Last Verified Good Build & Features Active
 - **Release [`v26.12.17-r4`](https://github.com/fitronai/android_kernel_xiaomi_rock/releases/tag/v26.12.17-r4)** (Run `#49972994866`, sukses 38m55s, Bazel cache aktif):
-  - Kernel: Linux `6.12.97-Underground-r4`, SukiSU `builtin` `5803ed42d107` (`35192`), `CONFIG_KSU_HOSTSREDIRECT=y`, SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string), KPM `kptools-linux kpm-ci`, **NoMount `v2.3.1`** (`dcd77d03e991`, 17 string + `4-NOMOUNT-MODULE`), **Unicode bypass fix** (`fs/unicode/utf8-norm.c`), **reduce_cache_pressure=50** (`fs/dcache.c`), **native 6.12 ZRAM `LZ4KD` + `LZ4HC`** (`drivers/block/zram/backend_lz4kd.c`), **Netfilter TTL/HL** (`IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`, `IP6_NF_MATCH_HL`).
+  - Kernel: Linux `6.12.97-Underground-r4`, SukiSU `builtin` `5803ed42d107` (`35192`), `CONFIG_KSU_HOSTSREDIRECT=y`, SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string), KPM `kptools-linux kpm-ci`, **NoMount `v2.3.1`** (`dcd77d03e991`, 17 string + `4-NOMOUNT-MODULE`), **Unicode bypass fix** (`fs/unicode/utf8-norm.c`), **reduce_cache_pressure=50** (`fs/dcache.c`), **native 6.12 ZRAM `LZ4KD` + `LZ4HC`** (`drivers/block/zram/backend_lz4kd.c`), **Netfilter TTL/HL** (`IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`, `IP6_NF_MATCH_HL`). These three commit-added features are selectable per build via the workflow inputs above; all default to enabled.
   - Repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm`, `zram.ko` terverifikasi `lz4kd=True` & `lz4hc=True`) diunggah langsung ke GitHub Release (`UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS+NoMount-AK3-v26.12.17-r4.zip`), tidak ditaruh di root repo.

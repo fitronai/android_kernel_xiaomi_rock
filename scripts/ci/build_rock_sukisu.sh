@@ -30,6 +30,9 @@ SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android16-6.12}"
 
 LTO_MODE="${LTO_MODE:-thin}"
 USE_BBR="${USE_BBR:-false}"
+USE_ZRAM_LZ4KD="${USE_ZRAM_LZ4KD:-true}"
+USE_NETFILTER_TTL_HL="${USE_NETFILTER_TTL_HL:-true}"
+USE_UNICODE_CASEFOLD_FIX="${USE_UNICODE_CASEFOLD_FIX:-true}"
 USE_HOSTS_REDIRECT="${USE_HOSTS_REDIRECT:-true}"
 USE_NOMOUNT="${USE_NOMOUNT:-true}"
 NOMOUNT_REPO="${NOMOUNT_REPO:-https://github.com/maxsteeel/nomount.git}"
@@ -66,6 +69,13 @@ VARIANT="SukiSU"
 [ "$USE_KPM" = "true" ] && VARIANT="${VARIANT}+KPM"
 [ "$USE_SUSFS" = "true" ] && VARIANT="${VARIANT}+SUSFS"
 [ "$USE_NOMOUNT" = "true" ] && VARIANT="${VARIANT}+NoMount"
+
+FEATURES=("reduce_cache_pressure=50")
+[ "$USE_UNICODE_CASEFOLD_FIX" = "true" ] && FEATURES+=("Unicode casefold fix")
+[ "$USE_ZRAM_LZ4KD" = "true" ] && FEATURES+=("ZRAM LZ4KD")
+[ "$USE_NETFILTER_TTL_HL" = "true" ] && FEATURES+=("Netfilter TTL/HL")
+[ "$USE_HOSTS_REDIRECT" = "true" ] && FEATURES+=("KSU Hosts Redirect")
+FEATURES_TEXT="$(IFS=', '; printf '%s' "${FEATURES[*]}")"
 
 # ---------------------------------------------------------------------------
 # 1. Integrate SukiSU (builtin) into common/drivers/kernelsu (Kleaf-safe copy)
@@ -354,7 +364,23 @@ group "Verify resolved .config"
 DOTCONFIG="$(find "$KLEAF_WS/bazel-bin/common" -name '.config' 2>/dev/null | head -n 1 || true)"
 if [ -n "$DOTCONFIG" ] && [ -f "$DOTCONFIG" ]; then
   log "Checking resolved config: $DOTCONFIG"
-  REQUIRED=(CONFIG_KSU=y CONFIG_ZRAM_BACKEND_LZ4KD=y CONFIG_IP_NF_TARGET_TTL=y CONFIG_IP6_NF_TARGET_HL=y)
+  REQUIRED=(CONFIG_KSU=y)
+  DISABLED=()
+  if [ "$USE_ZRAM_LZ4KD" = "true" ]; then
+    REQUIRED+=(CONFIG_ZRAM_BACKEND_LZ4KD=y)
+  else
+    DISABLED+=(CONFIG_ZRAM_BACKEND_LZ4KD)
+  fi
+  if [ "$USE_NETFILTER_TTL_HL" = "true" ]; then
+    REQUIRED+=(CONFIG_IP_NF_TARGET_TTL=y CONFIG_IP6_NF_TARGET_HL=y CONFIG_IP6_NF_MATCH_HL=y)
+  else
+    DISABLED+=(CONFIG_IP_NF_TARGET_TTL CONFIG_IP6_NF_TARGET_HL CONFIG_IP6_NF_MATCH_HL)
+  fi
+  if [ "$USE_UNICODE_CASEFOLD_FIX" = "true" ]; then
+    REQUIRED+=(CONFIG_UNICODE_EMPTY_DECOMPOSITION_FIX=y)
+  else
+    DISABLED+=(CONFIG_UNICODE_EMPTY_DECOMPOSITION_FIX)
+  fi
   [ "$USE_HOSTS_REDIRECT" = "true" ] && grep -q "config KSU_HOSTSREDIRECT" "$KSU_DST/Kconfig" && REQUIRED+=(CONFIG_KSU_HOSTSREDIRECT=y)
   [ "$USE_NOMOUNT" = "true" ] && REQUIRED+=(CONFIG_NOMOUNT=y)
   [ "$USE_KPM" = "true" ] && REQUIRED+=(CONFIG_KPM=y CONFIG_KALLSYMS=y CONFIG_KALLSYMS_ALL=y)
@@ -365,6 +391,10 @@ if [ -n "$DOTCONFIG" ] && [ -f "$DOTCONFIG" ]; then
   for flag in "${REQUIRED[@]}"; do
     grep -qx "$flag" "$DOTCONFIG" || fail "Missing required flag in resolved .config: $flag"
     log "  OK: $flag"
+  done
+  for symbol in "${DISABLED[@]}"; do
+    grep -qx "# $symbol is not set" "$DOTCONFIG" || fail "Disabled feature is unexpectedly enabled in resolved .config: $symbol"
+    log "  OFF: $symbol"
   done
   cp "$DOTCONFIG" "$OUT/rock_resolved.config"
 else
@@ -433,7 +463,7 @@ retry git clone --depth=1 -b "$ANYKERNEL_BRANCH" "$ANYKERNEL_REPO" "$AK3_DIR"
 rm -rf "$AK3_DIR/.git" "$AK3_DIR/.github" "$AK3_DIR/README.md" "$AK3_DIR/LICENSE" \
        "$AK3_DIR/modules" "$AK3_DIR/patch" "$AK3_DIR/ramdisk"
 
-FEATURES_LINE="Linux ${LINUX_VERSION} | ${VARIANT} | LTO=${LTO_MODE}"
+FEATURES_LINE="Linux ${LINUX_VERSION} | ${VARIANT} | LTO=${LTO_MODE} | ${FEATURES_TEXT}"
 KERNEL_STRING="${BRAND}-rock ${RELEASE} (${LINUX_VERSION}) ${VARIANT}"
 python3 - "$HERE/anykernel.sh" "$AK3_DIR/anykernel.sh" "$KERNEL_STRING" "$FEATURES_LINE" <<'PY'
 import sys
@@ -555,6 +585,10 @@ DIST_SHA256="$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
   printf 'NOMOUNT_COMMIT=%q\n' "$NOMOUNT_COMMIT"
   printf 'NOMOUNT_ZIP=%q\n' "${NOMOUNT_ZIP:-none}"
   printf 'USE_BBR=%q\n' "$USE_BBR"
+  printf 'USE_ZRAM_LZ4KD=%q\n' "$USE_ZRAM_LZ4KD"
+  printf 'USE_NETFILTER_TTL_HL=%q\n' "$USE_NETFILTER_TTL_HL"
+  printf 'USE_UNICODE_CASEFOLD_FIX=%q\n' "$USE_UNICODE_CASEFOLD_FIX"
+  printf 'FEATURES=%q\n' "$FEATURES_TEXT"
   printf 'ZIP=%q\n' "$ZIP_NAME"
   printf 'ZIP_SHA256=%q\n' "$ZIP_SHA256"
   printf 'DIST_TAR=%q\n' "$DIST_TAR"

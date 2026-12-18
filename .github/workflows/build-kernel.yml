@@ -52,6 +52,18 @@ on:
         description: "TCP BBR + FQ default"
         type: boolean
         default: false
+      use_zram_lz4kd:
+        description: "Build the optional ZRAM LZ4KD compression backend"
+        type: boolean
+        default: true
+      use_netfilter_ttl_hl:
+        description: "Enable IPv4 TTL and IPv6 HL netfilter targets/match"
+        type: boolean
+        default: true
+      use_unicode_casefold_fix:
+        description: "Fix empty-decomposition handling in Unicode casefolding"
+        type: boolean
+        default: true
       use_hosts_redirect:
         description: "SukiSU kernel /system/etc/hosts redirect (CONFIG_KSU_HOSTSREDIRECT)"
         type: boolean
@@ -89,6 +101,9 @@ jobs:
       SUSFS_BRANCH: ${{ inputs.susfs_branch }}
       LTO_MODE: ${{ inputs.lto_mode }}
       USE_BBR: ${{ inputs.use_bbr }}
+      USE_ZRAM_LZ4KD: ${{ inputs.use_zram_lz4kd }}
+      USE_NETFILTER_TTL_HL: ${{ inputs.use_netfilter_ttl_hl }}
+      USE_UNICODE_CASEFOLD_FIX: ${{ inputs.use_unicode_casefold_fix }}
       USE_HOSTS_REDIRECT: ${{ inputs.use_hosts_redirect }}
       USE_NOMOUNT: ${{ inputs.use_nomount }}
       NOMOUNT_REF: ${{ inputs.nomount_ref }}
@@ -98,6 +113,34 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Configure optional kernel features
+        env:
+          USE_ZRAM_LZ4KD: ${{ inputs.use_zram_lz4kd }}
+          USE_NETFILTER_TTL_HL: ${{ inputs.use_netfilter_ttl_hl }}
+          USE_UNICODE_CASEFOLD_FIX: ${{ inputs.use_unicode_casefold_fix }}
+        run: |
+          set -euo pipefail
+          fragment=arch/arm64/configs/rock_612.fragment
+
+          set_fragment_config() {
+            local symbol="$1"
+            local enabled="$2"
+            sed -i "/^CONFIG_${symbol}=/d; /^# CONFIG_${symbol} is not set$/d" "$fragment"
+            if [[ "$enabled" == "true" ]]; then
+              printf 'CONFIG_%s=y\n' "$symbol" >> "$fragment"
+            else
+              printf '# CONFIG_%s is not set\n' "$symbol" >> "$fragment"
+            fi
+          }
+
+          set_fragment_config ZRAM_BACKEND_LZ4KD "$USE_ZRAM_LZ4KD"
+          set_fragment_config IP_NF_TARGET_TTL "$USE_NETFILTER_TTL_HL"
+          set_fragment_config IP6_NF_TARGET_HL "$USE_NETFILTER_TTL_HL"
+          set_fragment_config IP6_NF_MATCH_HL "$USE_NETFILTER_TTL_HL"
+          set_fragment_config UNICODE_EMPTY_DECOMPOSITION_FIX "$USE_UNICODE_CASEFOLD_FIX"
+
+          tail -n 8 "$fragment"
 
       - name: Periksa isian / validate inputs
         run: |
@@ -268,6 +311,7 @@ jobs:
           | KPM | \`${KPM_STATUS}\` |
           | SUSFS | \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`) |
           | NoMount | \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`) |
+          | Features | \`${FEATURES}\` |
           | AnyKernel3 ZIP | \`${ZIP}\` |
           | ZIP SHA256 | \`${ZIP_SHA256}\` |
           | Dist Bundle | \`${DIST_TAR}\` |
@@ -361,7 +405,7 @@ jobs:
           - **KPM:** \`${KPM_STATUS}\`
           - **SUSFS:** \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`)
           - **NoMount:** \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`)
-          - **Features:** Unicode bypass fix, reduce_cache_pressure (50), ZRAM LZ4KD/LZ4HC, Netfilter TTL/HL, KSU Hosts Redirect
+          - **Features:** \`${FEATURES}\`
           - **Manager APK:** \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`)
           - **Build Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 

@@ -10,6 +10,14 @@ config UNICODE
 	  be a separate loadable module that gets requested only when a file
 	  system actually use it.
 
+config UNICODE_EMPTY_DECOMPOSITION_FIX
+	bool "Fix empty-decomposition handling in Unicode casefolding"
+	depends on UNICODE
+	default n
+	help
+	  Handle characters with an empty decomposition without advancing the
+	  UTF-8 cursor before checking the decomposition result.
+
 config UNICODE_NORMALIZATION_SELFTEST
 	tristate "Test UTF-8 normalization support"
 	depends on UNICODE
