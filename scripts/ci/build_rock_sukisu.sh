@@ -16,12 +16,14 @@ REVISION="${REVISION:-r${RUN_NUMBER}}"
 RELEASE_DATE="${RELEASE_DATE:-$(TZ=WIB-7 date +%y.%m.%d)}"
 RELEASE="v${RELEASE_DATE}-${REVISION}"
 
-SUKISU_REPO="${SUKISU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git}"
-SUKISU_API_BASE="${SUKISU_API_BASE:-https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU}"
+# Override with SHIRKNEKO_BASE_URL when the service host or port changes.
+SHIRKNEKO_BASE_URL="${SHIRKNEKO_BASE_URL:-https://git.zako.shirkneko.top:20003}"
+SUKISU_REPO="${SUKISU_REPO:-$SHIRKNEKO_BASE_URL/shirkneko/SukiSU.git}"
+SUKISU_API_BASE="${SUKISU_API_BASE:-$SHIRKNEKO_BASE_URL/api/v1/repos/shirkneko/SukiSU}"
 SUKISU_BRANCH="${SUKISU_BRANCH:-builtin}"
 
 USE_KPM="${USE_KPM:-true}"
-KPM_RELEASE_BASE="${KPM_RELEASE_BASE:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci}"
+KPM_RELEASE_BASE="${KPM_RELEASE_BASE:-$SHIRKNEKO_BASE_URL/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci}"
 KPM_SDK_VERSION="${KPM_SDK_VERSION:-123}"
 
 USE_SUSFS="${USE_SUSFS:-true}"
@@ -59,6 +61,8 @@ retry() {
 [[ "$BRAND" =~ ^[A-Za-z0-9_-]{1,20}$ ]] || fail "Invalid BRAND: $BRAND"
 [[ "$REVISION" =~ ^r[0-9]+$ ]] || fail "Invalid REVISION: $REVISION"
 [[ "$LTO_MODE" == "thin" || "$LTO_MODE" == "none" ]] || fail "Invalid LTO_MODE: $LTO_MODE"
+[[ "$SHIRKNEKO_BASE_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] \
+  || fail "Invalid SHIRKNEKO_BASE_URL: expected an HTTP(S) origin, e.g. https://git.zako.shirkneko.top:20003"
 [ -d "$COMMON_DIR" ] || fail "Kernel common directory not found: $COMMON_DIR"
 [ -x "$KLEAF_WS/tools/bazel" ] || fail "Kleaf tools/bazel not found in $KLEAF_WS"
 
@@ -116,6 +120,7 @@ text = re.sub(r'^KSU_VERSION_FULL\s*:=.*$', f'KSU_VERSION_FULL := {full}', text,
 p.write_text(text, encoding="utf-8")
 PY
 fi
+rm -rf "$KSU_CLONE"
 
 # Hook into drivers/Makefile and drivers/Kconfig
 grep -q "kernelsu" "$COMMON_DIR/drivers/Makefile" \
@@ -226,6 +231,7 @@ PY
   SUSFS_VERSION="$(sed -n 's/^#define[[:space:]]\+SUSFS_VERSION[[:space:]]\+"\(.*\)"/\1/p' "$COMMON_DIR/include/linux/susfs.h" | head -n 1)"
   SUSFS_VERSION="${SUSFS_VERSION:-unknown}"
   log "SUSFS integrated: $SUSFS_VERSION ($SUSFS_COMMIT)"
+  rm -rf "$SUSFS_CLONE"
   endg
 fi
 
@@ -269,6 +275,7 @@ p.write_text("".join(lines), encoding="utf-8")
 PY
   fi
   log "NoMount integrated: $NOMOUNT_REF ($NOMOUNT_COMMIT, count=$NM_COUNT)"
+  rm -rf "$NM_CLONE"
   endg
 fi
 
@@ -488,16 +495,17 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         raise SystemExit(f"Invalid AnyKernel3 ZIP: bad={bad}, missing core files")
 print(f"[+] Verified AnyKernel3 ZIP: {sys.argv[1]} ({len(names)} files)")
 PY
+rm -rf "$AK3_DIR"
 
 # Package full dist outputs (Image, Image.gz, dtbs, out-of-tree .ko, in-tree modules archive)
 DIST_TAR="2-DIST_${BRAND}-rock-${LINUX_VERSION}_${VARIANT}_${RELEASE}.tar.gz"
-STAGE_DIST="$WORK/dist-stage"
-rm -rf "$STAGE_DIST"
-mkdir -p "$STAGE_DIST"
-cp -a "$DIST_DIR/." "$STAGE_DIST/"
 IN_TREE_MODS="$KLEAF_WS/bazel-bin/common/rock/modules_staging_dir.tar.gz"
-[ -f "$IN_TREE_MODS" ] && cp "$IN_TREE_MODS" "$STAGE_DIST/"
-tar -C "$STAGE_DIST" -czf "$OUT/$DIST_TAR" .
+if [ -f "$IN_TREE_MODS" ]; then
+  tar -C "$DIST_DIR" -czf "$OUT/$DIST_TAR" . \
+    -C "$(dirname "$IN_TREE_MODS")" "$(basename "$IN_TREE_MODS")"
+else
+  tar -C "$DIST_DIR" -czf "$OUT/$DIST_TAR" .
+fi
 log "Created dist bundle: $DIST_TAR"
 endg
 

@@ -29,6 +29,10 @@ on:
         description: "SukiSU branch / tag / commit (git.zako.shirkneko.top)"
         type: string
         default: "builtin"
+      shirkneko_base_url:
+        description: "Override ShirkNeko base URL (blank uses https://git.zako.shirkneko.top:20003)"
+        type: string
+        default: ""
       use_kpm:
         description: "KPM (CONFIG_KPM=y + post-build Image patch)"
         type: boolean
@@ -96,6 +100,7 @@ jobs:
       REVISION: ${{ inputs.build_revision }}
       RUN_NUMBER: ${{ github.run_number }}
       SUKISU_BRANCH: ${{ inputs.sukisu_branch }}
+      SHIRKNEKO_BASE_URL: ${{ inputs.shirkneko_base_url }}
       USE_KPM: ${{ inputs.use_kpm }}
       USE_SUSFS: ${{ inputs.use_susfs }}
       SUSFS_BRANCH: ${{ inputs.susfs_branch }}
@@ -153,6 +158,8 @@ jobs:
             || { echo "::error::SukiSU branch tidak valid: $SUKISU_BRANCH"; exit 1; }
           [[ "$SUSFS_BRANCH" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
             || { echo "::error::SUSFS branch tidak valid: $SUSFS_BRANCH"; exit 1; }
+          [[ -z "$SHIRKNEKO_BASE_URL" || "$SHIRKNEKO_BASE_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] \
+            || { echo "::error::ShirkNeko base URL harus berupa origin HTTP(S), contoh https://git.zako.shirkneko.top:20003"; exit 1; }
           [[ "$NOMOUNT_REF" =~ ^[A-Za-z0-9._/~^-]+$ ]] \
             || { echo "::error::NoMount ref tidak valid: $NOMOUNT_REF"; exit 1; }
 
@@ -168,15 +175,25 @@ jobs:
           # Install Google repo tool
           sudo curl -fsSL "https://storage.googleapis.com/git-repo-downloads/repo" -o /usr/local/bin/repo
           sudo chmod a+rx /usr/local/bin/repo
-          # Swap file for ThinLTO linking
+          # Keep disk headroom for the Kleaf workspace and restored Bazel caches.
           if [ -d /mnt ] && [ "$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')" -ge 12 ]; then
             SWAP_PATH=/mnt/swapfile
           else
             SWAP_PATH=/swapfile
           fi
+          AVAILABLE_GB="$(df -BG --output=avail "$(dirname "$SWAP_PATH")" | tail -1 | tr -dc '0-9')"
+          if [ "$AVAILABLE_GB" -lt 8 ]; then
+            echo "::error::Only ${AVAILABLE_GB}G available before swap setup; need at least 8G headroom"
+            exit 1
+          fi
+          SWAP_GB=$((AVAILABLE_GB - 10))
+          [ "$SWAP_GB" -lt 4 ] && SWAP_GB=4
+          [ "$SWAP_GB" -gt 10 ] && SWAP_GB=10
+          echo "Using ${SWAP_GB}G swap with ${AVAILABLE_GB}G initially available on $(dirname "$SWAP_PATH")"
           sudo swapoff -a || true
-          sudo fallocate -l 10G "$SWAP_PATH" && sudo chmod 600 "$SWAP_PATH" \
+          sudo fallocate -l "${SWAP_GB}G" "$SWAP_PATH" && sudo chmod 600 "$SWAP_PATH" \
             && sudo mkswap -q "$SWAP_PATH" && sudo swapon "$SWAP_PATH"
+          echo "KERNEL_SWAP_PATH=$SWAP_PATH" >> "$GITHUB_ENV"
           df -h / /mnt 2>/dev/null || df -h /
           free -h
 
@@ -270,6 +287,16 @@ jobs:
           RELEASE_DATE="$(TZ=WIB-7 date +%y.%m.%d)"
           export RELEASE_DATE
           bash scripts/ci/build_rock_sukisu.sh
+
+      - name: Remove temporary build swap
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -n "${KERNEL_SWAP_PATH:-}" && -f "$KERNEL_SWAP_PATH" ]]; then
+            sudo swapoff "$KERNEL_SWAP_PATH" || true
+            sudo rm -f "$KERNEL_SWAP_PATH"
+          fi
+          df -h / /mnt 2>/dev/null || df -h /
 
       - name: Prune Bazel cache to stay under GitHub 10 GB repo limit
         if: always()

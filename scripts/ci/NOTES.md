@@ -37,11 +37,11 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
 - **Local manifest `rock`:** `https://github.com/Asmodeus7999/kernel_local_manifests` (`-b 6.12`, `rock.xml`)
 - **MTK out-of-tree modules:** `https://github.com/Asmodeus7999/MTK_kernel_modules` (`-b 6.12` → `vendor/mediatek/kernel_modules`)
 - **AnyKernel3 (`rock`):** `https://github.com/Asmodeus7999/AnyKernel3` (`-b rock`)
-- **SukiSU-Nova (ShirkNeko):** `https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git`
+- **SukiSU-Nova (ShirkNeko):** `https://git.zako.shirkneko.top:20003/shirkneko/SukiSU.git` (default; override with the workflow `shirkneko_base_url` input)
   - Branches: `main`, `builtin`, `clean_code`, `builtin-old`
   - Setup script: `https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh`
   - Releases API (Manager APK): `https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU/releases`
-- **SukiSU KPM tools (`kpm-ci`):** `https://git.zako.shirkneko.top:20004/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci/`
+- **SukiSU KPM tools (`kpm-ci`):** `https://git.zako.shirkneko.top:20003/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci/`
   - Assets penting: `kptools-linux`, `kpimg`, `patch_linux`, `kpm-android16-6.12.ko`
 - **ShirkNeko reference CI:** `https://git.zako.shirkneko.top:20004/shirkneko/GKI_KernelSU_SUSFS`
 - **SUSFS 6.12 (simonpunk):** `https://gitlab.com/simonpunk/susfs4ksu.git` (`-b gki-android16-6.12`)
