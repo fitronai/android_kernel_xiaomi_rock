@@ -103,6 +103,7 @@ concurrency:
 jobs:
   build:
     name: Build rock 6.12 (SukiSU ${{ inputs.sukisu_branch }})
+    needs: manager
     runs-on: ubuntu-latest
     outputs:
       release_tag: ${{ steps.meta.outputs.release_tag }}
@@ -114,8 +115,10 @@ jobs:
       SUKISU_BRANCH: ${{ inputs.sukisu_branch }}
       SHIRKNEKO_BASE_URL: ${{ inputs.shirkneko_base_url }}
       MANAGER_RELEASE_API: ${{ inputs.manager_release_api }}
-      CUSTOM_MANAGER_PACKAGE_NAME: ${{ inputs.custom_manager_package_name }}
+      CUSTOM_MANAGER_PACKAGE_NAME: ${{ needs.manager.outputs.package_name }}
       CUSTOM_MANAGER_NAME: ${{ inputs.custom_manager_name }}
+      CUSTOM_MANAGER_CERT_SIZE: ${{ needs.manager.outputs.cert_size }}
+      CUSTOM_MANAGER_CERT_HASH: ${{ needs.manager.outputs.cert_hash }}
       USE_KPM: ${{ inputs.use_kpm }}
       USE_SUSFS: ${{ inputs.use_susfs }}
       SUSFS_BRANCH: ${{ inputs.susfs_branch }}
@@ -133,12 +136,6 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-
-      - name: Set up Java for custom Manager build
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
 
       - name: Configure optional kernel features
         env:
@@ -191,7 +188,7 @@ jobs:
             /usr/local/share/boost /usr/share/swift /usr/local/lib/node_modules /usr/local/aws-cli
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
-            bc bison flex cpio curl git patch python3 rsync tar unzip zip zstd \
+            bc bison flex cpio curl erofs-utils git kmod patch python3 rsync tar unzip zip zstd \
             libssl-dev libelf-dev zlib1g-dev
           # Install Google repo tool
           sudo curl -fsSL "https://storage.googleapis.com/git-repo-downloads/repo" -o /usr/local/bin/repo
@@ -388,6 +385,7 @@ jobs:
           | AnyKernel3 ZIP | \`${ZIP}\` |
           | ZIP SHA256 | \`${ZIP_SHA256}\` |
           | Dist Bundle | \`${DIST_TAR}\` |
+          | Repacked kernel + modules ZIP | \`${REPACKED_ZIP}\` |
           | Manager APK | \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`) |
           | Custom Manager APK | \`${CUSTOM_MANAGER_APK:-none}\` |
           | Custom Manager package | \`${CUSTOM_MANAGER_PACKAGE_NAME}\` |
@@ -409,20 +407,20 @@ jobs:
           path: out/2-DIST_*.tar.gz
           retention-days: 30
 
+      - name: Upload 5 - Repacked 3-stage kernel and modules
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 5-REPACKED-AK3-${{ inputs.brand_name }}-rock
+          path: out/5-REPACKED-AK3_*.zip
+          retention-days: 30
+
       - name: Upload 3 - SukiSU Manager APK
         if: success() && hashFiles('out/3-MANAGER_*.apk') != ''
         uses: actions/upload-artifact@v4
         with:
           name: 3-MANAGER-SukiSU
           path: out/3-MANAGER_*.apk
-          retention-days: 30
-
-      - name: Upload 3 - Custom-package SukiSU Manager APK
-        if: success() && hashFiles('out/3-MANAGER-CUSTOM_*.apk') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: 3-MANAGER-SukiSU-CUSTOM
-          path: out/3-MANAGER-CUSTOM_*.apk
           retention-days: 30
 
       - name: Upload 4 - NoMount Module
@@ -446,9 +444,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  manager:
+    name: Build custom-package Manager
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SHIRKNEKO_BASE_URL: ${{ inputs.shirkneko_base_url }}
+      CUSTOM_MANAGER_PACKAGE_NAME: ${{ inputs.custom_manager_package_name }}
+      CUSTOM_MANAGER_NAME: ${{ inputs.custom_manager_name }}
+    outputs:
+      package_name: ${{ steps.build_manager.outputs.package_name }}
+      cert_size: ${{ steps.build_manager.outputs.cert_size }}
+      cert_hash: ${{ steps.build_manager.outputs.cert_hash }}
+    steps:
+      - name: Checkout kernel repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build custom Manager from manager-ci
+        id: build_manager
+        env:
+          WORK: ${{ runner.temp }}/sukisu-manager
+          OUT: ${{ github.workspace }}/out
+        run: |
+          set -euo pipefail
+          if [[ -n "$SHIRKNEKO_BASE_URL" ]]; then
+            export SUKISU_REPO="$SHIRKNEKO_BASE_URL/shirkneko/SukiSU.git"
+          fi
+          bash scripts/ci/build_custom_sukisu_manager.sh
+
+      - name: Upload custom-package SukiSU Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-MANAGER-SukiSU-CUSTOM
+          path: out/3-MANAGER-CUSTOM_*.apk
+          retention-days: 30
+
   release:
     name: Terbit / publish (${{ inputs.release_type }})
-    needs: build
+    needs: [build, manager]
     if: ${{ success() && inputs.release_type != 'CI' }}
     runs-on: ubuntu-latest
     permissions:
@@ -471,6 +513,7 @@ jobs:
           mkdir -p release-files
           mv artifacts/1-KERNEL_*.zip release-files/
           mv artifacts/2-DIST_*.tar.gz release-files/
+          mv artifacts/5-REPACKED-AK3_*.zip release-files/
           if ls artifacts/3-MANAGER_*.apk >/dev/null 2>&1; then
             mv artifacts/3-MANAGER_*.apk release-files/
           fi
@@ -492,6 +535,7 @@ jobs:
           - **SUSFS:** \`${SUSFS_VERSION}\` (\`${SUSFS_BRANCH}\` \`${SUSFS_COMMIT}\`)
           - **NoMount:** \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`)
           - **Features:** \`${FEATURES}\`
+          - **Repacked kernel + modules ZIP:** \`${REPACKED_ZIP}\`
           - **Manager APK:** \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`)
           - **Custom Manager APK:** \`${CUSTOM_MANAGER_APK:-none}\`
           - **Custom Manager package:** \`${CUSTOM_MANAGER_PACKAGE_NAME}\`

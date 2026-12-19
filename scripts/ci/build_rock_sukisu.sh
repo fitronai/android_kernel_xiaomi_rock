@@ -24,6 +24,8 @@ MANAGER_RELEASE_API="${MANAGER_RELEASE_API:-$SHIRKNEKO_BASE_URL/api/v1/repos/shi
 MANAGER_RELEASE_FALLBACK_API="${MANAGER_RELEASE_FALLBACK_API:-https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci}"
 CUSTOM_MANAGER_PACKAGE_NAME="${CUSTOM_MANAGER_PACKAGE_NAME:-}"
 CUSTOM_MANAGER_NAME="${CUSTOM_MANAGER_NAME:-SukiSU Nova}"
+CUSTOM_MANAGER_CERT_SIZE="${CUSTOM_MANAGER_CERT_SIZE:-}"
+CUSTOM_MANAGER_CERT_HASH="${CUSTOM_MANAGER_CERT_HASH:-}"
 
 if [ -z "$CUSTOM_MANAGER_PACKAGE_NAME" ]; then
   CUSTOM_MANAGER_PACKAGE_NAME="$(python3 - <<'PY'
@@ -36,6 +38,10 @@ PY
 fi
 if ! printf '%s' "$CUSTOM_MANAGER_PACKAGE_NAME" | grep -Eq '^([a-z][a-z0-9]*\.){2,}[a-z][a-z0-9]*$'; then
   echo "::error::CUSTOM_MANAGER_PACKAGE_NAME must be an Android package name, e.g. com.adf.sdffe"
+  exit 1
+fi
+if ! [[ "$CUSTOM_MANAGER_CERT_SIZE" =~ ^[0-9]+$ && "$CUSTOM_MANAGER_CERT_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::Custom Manager signing certificate metadata is missing or invalid"
   exit 1
 fi
 
@@ -197,6 +203,24 @@ if "ccflags-y += -DKSU_PACKAGE_NAME_ALT=" not in text:
 p.write_text(text, encoding="utf-8")
 PY
 fi
+
+python3 - "$KSU_DST/manager/apk_sign.c" "$CUSTOM_MANAGER_CERT_SIZE" "$CUSTOM_MANAGER_CERT_HASH" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+size, digest = sys.argv[2:]
+text = p.read_text(encoding="utf-8")
+marker = "\treturn false;\n}\n\nbool ksu_check_apk_signature"
+custom_check = (
+    f'\tif (check_v2_signature(path, {size}, "{digest}"))\n'
+    "\t\treturn true;\n\n"
+)
+if marker not in text:
+    raise SystemExit("Cannot locate SukiSU Manager signature checks")
+if digest not in text:
+    text = text.replace(marker, custom_check + marker, 1)
+p.write_text(text, encoding="utf-8")
+PY
 
 # Stamp resolved KSU_VERSION and KSU_VERSION_FULL so Bazel's hermetic sandbox
 # does not fall back to 30000 / unknown when git/curl are unavailable inside build.
@@ -599,6 +623,15 @@ else
   tar -C "$DIST_DIR" -czf "$OUT/$DIST_TAR" .
 fi
 log "Created dist bundle: $DIST_TAR"
+
+REPACKED_ZIP="5-REPACKED-AK3_${BRAND}-rock-${LINUX_VERSION}_${VARIANT}_${RELEASE}.zip"
+group "Repack kernel and modules into 3-stage AK3"
+"$HERE/repack_ak3_from_dist.sh" \
+  --base-zip "$HERE/../../UndergroundKernel-6.12.97-KSUNext-AK3.zip" \
+  --dist-tar "$OUT/$DIST_TAR" \
+  --out-zip "$OUT/$REPACKED_ZIP" \
+  --kernel-string "$KERNEL_STRING"
+endg
 endg
 
 group "Fetch SukiSU Manager APK (manager-ci)"
@@ -633,126 +666,7 @@ else
   echo "::warning::No SukiSU Manager APK found in available releases"
 fi
 
-CUSTOM_MANAGER_APK=""
-CUSTOM_MANAGER_SOURCE="$WORK/SukiSU-manager"
-rm -rf "$CUSTOM_MANAGER_SOURCE"
-retry git clone --branch manager-ci "$SUKISU_REPO" "$CUSTOM_MANAGER_SOURCE"
-
-if [ -d "$CUSTOM_MANAGER_SOURCE/manager" ] && command -v java >/dev/null 2>&1; then
-  group "Build custom-package SukiSU Manager ($CUSTOM_MANAGER_PACKAGE_NAME)"
-  MANAGER_CI_API="${MANAGER_CI_API:-https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci}"
-  if curl -fsSL "$MANAGER_CI_API" -o "$WORK/sukisu-manager-ci-release.json"; then
-    mkdir -p "$WORK/manager-ksud"
-    python3 - "$WORK/sukisu-manager-ci-release.json" "$WORK/manager-ksud" <<'PY'
-import json, pathlib, sys, urllib.request
-rel = json.load(open(sys.argv[1], encoding="utf-8"))
-out = pathlib.Path(sys.argv[2])
-wanted = {
-    "ksud-aarch64-linux-android": "arm64-v8a",
-    "ksud-armv7-linux-android": "armeabi-v7a",
-    "ksud-armv7-linux-androideabi": "armeabi-v7a",
-    "ksud-riscv64-linux-android": "riscv64",
-    "ksud-x86_64-linux-android": "x86_64",
-}
-assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-for name, abi in wanted.items():
-    url = assets.get(name)
-    if url:
-        target = out / abi
-        target.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(url, target / "ksud")
-PY
-  fi
-
-  MANAGER_DIR="$CUSTOM_MANAGER_SOURCE/manager"
-  rm -rf "$MANAGER_DIR/app/src/main/jniLibs"
-  mkdir -p "$MANAGER_DIR/app/src/main/jniLibs"
-  for abi in arm64-v8a armeabi-v7a riscv64 x86_64; do
-    if [ -f "$WORK/manager-ksud/$abi/ksud" ]; then
-      mkdir -p "$MANAGER_DIR/app/src/main/jniLibs/$abi"
-      cp "$WORK/manager-ksud/$abi/ksud" "$MANAGER_DIR/app/src/main/jniLibs/$abi/libksud.so"
-    fi
-  done
-
-  (
-    cd "$MANAGER_DIR"
-    rand_alpha() { openssl rand -base64 48 | tr -dc 'a-z' | cut -c1-"$1"; }
-    KSUD_LIB="lib$(rand_alpha 10).so"
-    CORE_LIB="$(rand_alpha 11)"
-    APP_CLASS="$(rand_alpha 11)"
-    PRELOAD_CLASS="$(rand_alpha 11)"
-    MAIN_CLASS="$(rand_alpha 11)"
-    WEBUI_CLASS="$(rand_alpha 11)"
-    DOWNLOAD_CLASS="$(rand_alpha 11)"
-    MAGICA_CLASS="$(rand_alpha 11)"
-
-    find app/src/main -type f \
-      \( -name '*.kt' -o -name '*.java' -o -name '*.xml' \
-         -o -name '*.cc' -o -name 'CMakeLists.txt' \) \
-      -exec sed -i \
-        -e "s/\"libksud\.so\"/\"$KSUD_LIB\"/g" \
-        -e "s/project(\"kernelsu\")/project(\"$CORE_LIB\")/" \
-        -e "s/add_library(kernelsu/add_library($CORE_LIB/" \
-        -e "s/target_include_directories(kernelsu /target_include_directories($CORE_LIB /" \
-        -e "s/target_link_libraries(kernelsu /target_link_libraries($CORE_LIB /" \
-        -e "s/loadLibrary(\"kernelsu\")/loadLibrary(\"$CORE_LIB\")/g" \
-        -e "/^[[:space:]]*[*\/]/!s/KernelSUApplication/${APP_CLASS}Application/g" \
-        -e "/^[[:space:]]*[*\/]/!s/AppZygotePreload/${PRELOAD_CLASS}Preload/g" \
-        -e "/^[[:space:]]*[*\/]/!s/MainActivity/${MAIN_CLASS}Activity/g" \
-        -e "/^[[:space:]]*[*\/]/!s/WebUIActivity/${WEBUI_CLASS}Activity/g" \
-        -e "/^[[:space:]]*[*\/]/!s/DownloadService/${DOWNLOAD_CLASS}Service/g" \
-        -e "/^[[:space:]]*[*\/]/!s/MagicaService/${MAGICA_CLASS}Service/g" \
-        {} +
-
-    find app/src/main -depth -type f -name 'KernelSUApplication.kt' -execdir mv {} "${APP_CLASS}Application.kt" \;
-    find app/src/main -depth -type f -name 'AppZygotePreload.java' -execdir mv {} "${PRELOAD_CLASS}Preload.java" \;
-    find app/src/main -depth -type f -name 'MainActivity.kt' -execdir mv {} "${MAIN_CLASS}Activity.kt" \;
-    find app/src/main -depth -type f -name 'MainActivityUiState.kt' -execdir mv {} "${MAIN_CLASS}ActivityUiState.kt" \;
-    find app/src/main -depth -type f -name 'MainActivityViewModel.kt' -execdir mv {} "${MAIN_CLASS}ActivityViewModel.kt" \;
-    find app/src/main -depth -type f -name 'WebUIActivity.kt' -execdir mv {} "${WEBUI_CLASS}Activity.kt" \;
-    find app/src/main -depth -type f -name 'DownloadService.kt' -execdir mv {} "${DOWNLOAD_CLASS}Service.kt" \;
-    find app/src/main -depth -type f -name 'MagicaService.java' -execdir mv {} "${MAGICA_CLASS}Service.java" \;
-
-    for abi in arm64-v8a armeabi-v7a riscv64 x86_64; do
-      if [ -f "app/src/main/jniLibs/$abi/libksud.so" ]; then
-        mv "app/src/main/jniLibs/$abi/libksud.so" "app/src/main/jniLibs/$abi/$KSUD_LIB"
-      fi
-    done
-    log "Randomized custom Manager identity: $KSUD_LIB, lib$CORE_LIB.so"
-  )
-
-  KEYSTORE="$WORK/custom-manager.keystore"
-  if [ ! -f "$KEYSTORE" ]; then
-    keytool -genkeypair -noprompt \
-      -keystore "$KEYSTORE" -storepass android -keypass android \
-      -alias custom-manager -dname "CN=SukiSU Custom Manager" \
-      -keyalg RSA -keysize 2048 -validity 10000
-  fi
-
-  if (cd "$MANAGER_DIR" &&
-      ./gradlew --no-daemon -Pai=false assembleRelease \
-        "-PKSU_PACKAGE_NAME=$CUSTOM_MANAGER_PACKAGE_NAME" \
-        "-PKSU_NAME=$CUSTOM_MANAGER_NAME" \
-        -PKEYSTORE_FILE="$KEYSTORE" \
-        -PKEYSTORE_PASSWORD=android \
-        -PKEY_ALIAS=custom-manager \
-        -PKEY_PASSWORD=android); then
-    CUSTOM_APK="$(find "$MANAGER_DIR/app/build/outputs/apk" -type f -name '*-release.apk' | sort | head -n1)"
-    if [ -n "$CUSTOM_APK" ]; then
-      CUSTOM_MANAGER_APK="3-MANAGER-CUSTOM_${CUSTOM_MANAGER_PACKAGE_NAME}_release.apk"
-      cp "$CUSTOM_APK" "$OUT/$CUSTOM_MANAGER_APK"
-      log "Built custom-package manager APK: $CUSTOM_MANAGER_APK ($CUSTOM_MANAGER_PACKAGE_NAME)"
-    else
-      echo "::warning::Custom Manager build succeeded but no release APK was found"
-    fi
-  else
-    echo "::warning::Failed to build custom-package SukiSU Manager"
-  fi
-  endg
-else
-  echo "::warning::Custom-package Manager build skipped (manager source or Java unavailable)"
-fi
-endg
+CUSTOM_MANAGER_APK="3-MANAGER-CUSTOM_${CUSTOM_MANAGER_PACKAGE_NAME}_release.apk"
 
 NOMOUNT_ZIP=""
 if [ "$USE_NOMOUNT" = "true" ]; then
@@ -820,8 +734,10 @@ DIST_SHA256="$(sha256sum "$OUT/$DIST_TAR" | awk '{print $1}')"
   printf 'DIST_SHA256=%q\n' "$DIST_SHA256"
   printf 'MANAGER_TAG=%q\n' "${MANAGER_TAG:-none}"
   printf 'MANAGER_APK=%q\n' "${MANAGER_APK:-none}"
-  printf 'CUSTOM_MANAGER_APK=%q\n' "${CUSTOM_MANAGER_APK:-none}"
+  printf 'CUSTOM_MANAGER_APK=%q\n' "$CUSTOM_MANAGER_APK"
   printf 'CUSTOM_MANAGER_PACKAGE_NAME=%q\n' "$CUSTOM_MANAGER_PACKAGE_NAME"
+  printf 'CUSTOM_MANAGER_NAME=%q\n' "$CUSTOM_MANAGER_NAME"
+  printf 'REPACKED_ZIP=%q\n' "$REPACKED_ZIP"
 } > "$OUT/build.env"
 
 cat "$OUT/build.env"

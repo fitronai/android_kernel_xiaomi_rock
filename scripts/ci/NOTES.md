@@ -25,8 +25,10 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
 - CI files:
   - `.github/workflows/build-kernel.yml` — workflow CI/Pre-Release/Release + trimmed sync + Bazel cache (`~/.cache/bazel-disk` & `~/.cache/bazel-repo`, auto-prune ≤ 3.5 GB)
   - `scripts/ci/build_rock_sukisu.sh` — integrasi SukiSU `builtin` + SUSFS + KPM + build Kleaf + packaging
+  - `scripts/ci/build_custom_sukisu_manager.sh` — Manager custom dari source dan `ksud` `manager-ci`
   - `scripts/ci/anykernel.sh` — template AK3 minimal (untuk artifact `1-KERNEL`)
   - `scripts/ci/repack_ak3_from_dist.sh` — repack **3-stage AK3 lengkap** (`boot` + `vendor_boot` + `vendor_dlkm` EROFS) dari `2-DIST_*.tar.gz`
+  - Build utama mengunggah `3-MANAGER-CUSTOM_*.apk` dan `5-REPACKED-AK3_*.zip` sebagai artifacts; keduanya ikut dilampirkan ke GitHub Release.
 - File lokal di root workspace (jangan di-commit ke git):
   - `UndergroundKernel-6.12.97-KSUNext-AK3.zip` — template AK3 3-stage asli (backup)
   - `UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS-AK3.zip` — hasil repack 3-stage terverifikasi
@@ -106,4 +108,4 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
 ## 6. Last Verified Good Build & Features Active
 - **Release [`v26.12.17-r4`](https://github.com/fitronai/android_kernel_xiaomi_rock/releases/tag/v26.12.17-r4)** (Run `#49972994866`, sukses 38m55s, Bazel cache aktif):
   - Kernel: Linux `6.12.97-Underground-r4`, SukiSU `builtin` `5803ed42d107` (`35192`), `CONFIG_KSU_HOSTSREDIRECT=y`, SUSFS `v2.4.0` (`d76cbfa9b467`, 96 string), KPM `kptools-linux kpm-ci`, **NoMount `v2.3.1`** (`dcd77d03e991`, 17 string + `4-NOMOUNT-MODULE`), **Unicode bypass fix** (`fs/unicode/utf8-norm.c`), **reduce_cache_pressure=50** (`fs/dcache.c`), **native 6.12 ZRAM `LZ4KD` + `LZ4HC`** (`drivers/block/zram/backend_lz4kd.c`), **Netfilter TTL/HL** (`IP_NF_TARGET_TTL`, `IP6_NF_TARGET_HL`, `IP6_NF_MATCH_HL`). These three commit-added features are selectable per build via the workflow inputs above; all default to enabled.
-  - Repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm`, `zram.ko` terverifikasi `lz4kd=True` & `lz4hc=True`) diunggah langsung ke GitHub Release (`UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS+NoMount-AK3-v26.12.17-r4.zip`), tidak ditaruh di root repo.
+  - Repack 3-stage AK3 (`194/194` `vendor_boot` + `192/192` `vendor_dlkm`, `zram.ko` terverifikasi `lz4kd=True` & `lz4hc=True`) diunggah langsung ke GitHub Release (`UndergroundKernel-6.12.97-SukiSU+KPM+SUSFS+NoMount-AK3-v26.12.17-r4.zip`), tidak ditaruh di root repo. Build berikutnya juga mengunggah repack tersebut sebagai artifact `5-REPACKED-AK3`.
