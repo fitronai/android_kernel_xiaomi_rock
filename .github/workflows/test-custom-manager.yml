@@ -1,0 +1,117 @@
+name: Test Custom SukiSU Manager
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: "Android package name (blank = random)"
+        type: string
+        default: ""
+      app_name:
+        description: "Manager display name"
+        type: string
+        default: "SukiSU Nova"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build custom Manager APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Generate package and keystore
+        id: identity
+        env:
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PACKAGE_NAME" ]]; then
+            PACKAGE_NAME="com.$(openssl rand -base64 24 | tr -dc 'a-z' | cut -c1-6).$(openssl rand -base64 24 | tr -dc 'a-z' | cut -c1-8)"
+          fi
+          [[ "$PACKAGE_NAME" =~ ^([a-z][a-z0-9]*\.){2,}[a-z][a-z0-9]*$ ]] \
+            || { echo "::error::Invalid package name: $PACKAGE_NAME"; exit 1; }
+
+          KEYSTORE="$RUNNER_TEMP/custom-manager.keystore"
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE" -storepass android -keypass android \
+            -alias custom-manager -dname "CN=SukiSU Custom Manager" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+          echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+          echo "app_name=$APP_NAME" >> "$GITHUB_OUTPUT"
+          echo "keystore=$KEYSTORE" >> "$GITHUB_ENV"
+
+      - name: Clone SukiSU Manager source
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch main \
+            https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git \
+            "$RUNNER_TEMP/SukiSU"
+
+      - name: Download ksud for ARM64
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/SukiSU/manager/app/src/main/jniLibs/arm64-v8a"
+          curl -fL \
+            https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases/download/v3.0.0/ksud-aarch64-linux-android \
+            -o "$RUNNER_TEMP/SukiSU/manager/app/src/main/jniLibs/arm64-v8a/libksud.so"
+
+      - name: Build custom package APK
+        env:
+          PACKAGE_NAME: ${{ steps.identity.outputs.package_name }}
+          APP_NAME: ${{ steps.identity.outputs.app_name }}
+        working-directory: ${{ runner.temp }}/SukiSU/manager
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace assembleRelease \
+            "-PKSU_PACKAGE_NAME=$PACKAGE_NAME" \
+            "-PKSU_NAME=$APP_NAME" \
+            "-PKEYSTORE_FILE=$keystore" \
+            -PKEYSTORE_PASSWORD=android \
+            -PKEY_ALIAS=custom-manager \
+            -PKEY_PASSWORD=android
+
+      - name: Package custom APK
+        env:
+          PACKAGE_NAME: ${{ steps.identity.outputs.package_name }}
+        run: |
+          set -euo pipefail
+          APK="$(find "$RUNNER_TEMP/SukiSU/manager/app/build/outputs/apk" -type f -name '*-release.apk' | sort | head -n1)"
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/Manager_${PACKAGE_NAME}_release.apk"
+
+      - name: Upload custom Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEST-CUSTOM-MANAGER
+          path: Manager_${{ steps.identity.outputs.package_name }}_release.apk
+          retention-days: 7
+
+      - name: Build summary
+        env:
+          PACKAGE_NAME: ${{ steps.identity.outputs.package_name }}
+          APP_NAME: ${{ steps.identity.outputs.app_name }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Custom SukiSU Manager test
+          - Package: \`${PACKAGE_NAME}\`
+          - App name: \`${APP_NAME}\`
+          EOF
