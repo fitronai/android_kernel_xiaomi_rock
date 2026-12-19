@@ -634,7 +634,11 @@ else
 fi
 
 CUSTOM_MANAGER_APK=""
-if [ -d "$KSU_CLONE/manager" ] && command -v java >/dev/null 2>&1; then
+CUSTOM_MANAGER_SOURCE="$WORK/SukiSU-manager"
+rm -rf "$CUSTOM_MANAGER_SOURCE"
+retry git clone --branch main "$SUKISU_REPO" "$CUSTOM_MANAGER_SOURCE"
+
+if [ -d "$CUSTOM_MANAGER_SOURCE/manager" ] && command -v java >/dev/null 2>&1; then
   group "Build custom-package SukiSU Manager ($CUSTOM_MANAGER_PACKAGE_NAME)"
   STABLE_RELEASE_API="${SUKISU_REPO%/SukiSU.git}/SukiSU/releases/tags/v3.0.0"
   if curl -fsSL "$STABLE_RELEASE_API" -o "$WORK/sukisu-stable-release.json"; then
@@ -660,7 +664,7 @@ for name, abi in wanted.items():
 PY
   fi
 
-  MANAGER_DIR="$KSU_CLONE/manager"
+  MANAGER_DIR="$CUSTOM_MANAGER_SOURCE/manager"
   rm -rf "$MANAGER_DIR/app/src/main/jniLibs"
   mkdir -p "$MANAGER_DIR/app/src/main/jniLibs"
   for abi in arm64-v8a armeabi-v7a riscv64 x86_64; do
