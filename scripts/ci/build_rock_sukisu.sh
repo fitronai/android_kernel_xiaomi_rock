@@ -636,7 +636,7 @@ fi
 CUSTOM_MANAGER_APK=""
 CUSTOM_MANAGER_SOURCE="$WORK/SukiSU-manager"
 rm -rf "$CUSTOM_MANAGER_SOURCE"
-retry git clone --branch main "$SUKISU_REPO" "$CUSTOM_MANAGER_SOURCE"
+retry git clone --branch manager-ci "$SUKISU_REPO" "$CUSTOM_MANAGER_SOURCE"
 
 if [ -d "$CUSTOM_MANAGER_SOURCE/manager" ] && command -v java >/dev/null 2>&1; then
   group "Build custom-package SukiSU Manager ($CUSTOM_MANAGER_PACKAGE_NAME)"

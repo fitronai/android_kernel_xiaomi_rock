@@ -11,6 +11,10 @@ on:
         description: "Manager display name"
         type: string
         default: "SukiSU Nova"
+      source_ref:
+        description: "SukiSU source ref (must match the manager-ci channel)"
+        type: string
+        default: "manager-ci"
 
 permissions:
   contents: read
@@ -57,9 +61,11 @@ jobs:
           echo "keystore=$KEYSTORE" >> "$GITHUB_ENV"
 
       - name: Clone SukiSU Manager source
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
         run: |
           set -euo pipefail
-          git clone --depth=1 --branch main \
+          git clone --depth=1 --branch "$SOURCE_REF" \
             https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git \
             "$RUNNER_TEMP/SukiSU"
 
