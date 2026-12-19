@@ -75,7 +75,7 @@ on:
       use_netfilter_ttl_hl:
         description: "Enable IPv4 TTL and IPv6 HL netfilter targets/match"
         type: boolean
-        default: true
+        default: false
       use_unicode_casefold_fix:
         description: "Fix empty-decomposition handling in Unicode casefolding"
         type: boolean
