@@ -122,6 +122,44 @@ rm -rf "$KSU_DST"
 cp -aL "$KSU_CLONE/kernel" "$KSU_DST"
 rm -rf "$KSU_DST/.git" "$KSU_DST/BUILD.bazel" "$KSU_DST/WORKSPACE"
 
+python3 - "$KSU_DST/manager/throne_tracker.c" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8")
+needle = "static void crown_manager(const char *apk, struct list_head *uid_data)\n"
+helper = """#ifndef KSU_PACKAGE_NAME_ALT
+#define KSU_PACKAGE_NAME_ALT KSU_PACKAGE_NAME
+#endif
+
+static bool ksu_is_manager_package(const char *package)
+{
+    return strcmp(package, KSU_PACKAGE_NAME) == 0
+        || strcmp(package, KSU_PACKAGE_NAME_ALT) == 0;
+}
+
+"""
+if "static bool ksu_is_manager_package" not in text:
+    text = text.replace(needle, helper + needle, 1)
+text = text.replace(
+    "if (strncmp(np->package, KSU_PACKAGE_NAME, KSU_MAX_PACKAGE_NAME) == 0)",
+    "if (ksu_is_manager_package(np->package))",
+)
+text = text.replace(
+    "return strncmp(pkg, KSU_PACKAGE_NAME, sizeof(KSU_PACKAGE_NAME)) == 0;",
+    "return ksu_is_manager_package(pkg);",
+)
+text = text.replace(
+    "if (strcmp(np->package, KSU_PACKAGE_NAME) == 0)",
+    "if (ksu_is_manager_package(np->package))",
+)
+text = text.replace(
+    'pr_info("Searching manager " KSU_PACKAGE_NAME "...\\n");',
+    'pr_info("Searching manager packages " KSU_PACKAGE_NAME " and " KSU_PACKAGE_NAME_ALT "...\\n");',
+)
+p.write_text(text, encoding="utf-8")
+PY
+
 # Use the custom package name for the in-kernel manager identity.
 if [ -f "$KSU_DST/Kbuild" ]; then
   python3 - "$KSU_DST/Kbuild" "$CUSTOM_MANAGER_PACKAGE_NAME" <<'PY'
@@ -132,13 +170,30 @@ package = sys.argv[2]
 text = p.read_text(encoding="utf-8")
 text, count = re.subn(
     r'^KSU_PACKAGE_NAME\s*\?=.*$',
-    f"KSU_PACKAGE_NAME ?= {package}",
+    "KSU_PACKAGE_NAME ?= com.sukisu.nova",
     text,
     count=0,
     flags=re.MULTILINE,
 )
 if count == 0:
-    text = text.rstrip() + f"\n\nKSU_PACKAGE_NAME ?= {package}\n"
+    text = text.rstrip() + "\n\nKSU_PACKAGE_NAME ?= com.sukisu.nova\n"
+marker = "KSU_PACKAGE_NAME_ALT ?="
+alt_line = f"KSU_PACKAGE_NAME_ALT ?= {package}"
+if marker in text:
+    text = re.sub(r'^KSU_PACKAGE_NAME_ALT\s*\?=.*$', alt_line, text, flags=re.MULTILINE)
+else:
+    text = text.replace(
+        "endif\n\nKSU_EXPECTED_SIZE",
+        f"endif\n\n{alt_line}\n\nKSU_EXPECTED_SIZE",
+        1,
+    )
+if "ccflags-y += -DKSU_PACKAGE_NAME_ALT=" not in text:
+    text = text.replace(
+        'ccflags-y += -DKSU_PACKAGE_NAME=\\"$(KSU_PACKAGE_NAME)\\"\n',
+        'ccflags-y += -DKSU_PACKAGE_NAME=\\"$(KSU_PACKAGE_NAME)\\"\n'
+        'ccflags-y += -DKSU_PACKAGE_NAME_ALT=\\"$(KSU_PACKAGE_NAME_ALT)\\"\n',
+        1,
+    )
 p.write_text(text, encoding="utf-8")
 PY
 fi
