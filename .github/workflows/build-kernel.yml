@@ -91,7 +91,7 @@ on:
       nomount_ref:
         description: "NoMount tag / branch / commit"
         type: string
-        default: "v2.3.1"
+        default: "v2.4.0"
 
 permissions:
   contents: read
@@ -213,40 +213,25 @@ jobs:
           df -h / /mnt 2>/dev/null || df -h /
           free -h
 
+      - name: Fetch NoMount companion module
+        if: inputs.use_nomount
+        env:
+          NOMOUNT_REF: ${{ inputs.nomount_ref }}
+          OUT: ${{ github.workspace }}/out
+          WORK: ${{ runner.temp }}/nomount-fetch
+        run: bash scripts/ci/fetch_nomount_module.sh
+
       - name: Restore Bazel disk & repository cache
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/bazel-disk
             ~/.cache/bazel-repo
-          key: kleaf-612-space-v2-${{ inputs.lto_mode }}-${{ github.sha }}-${{ github.run_id }}
+          key: kleaf-612-${{ inputs.lto_mode }}-${{ github.sha }}-${{ github.run_id }}
           restore-keys: |
-            kleaf-612-space-v2-${{ inputs.lto_mode }}-${{ github.sha }}-
-            kleaf-612-space-v2-${{ inputs.lto_mode }}-
-            kleaf-612-space-v2-
-
-      - name: Pangkas cache Bazel sebelum build / prune restored caches
-        run: |
-          set -euo pipefail
-          prune_cache() {
-            local cache_dir="$1"
-            local max_kb="$2"
-            [ -d "$cache_dir" ] || return 0
-            local current_kb
-            current_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-            echo "$cache_dir size before prune: $((current_kb / 1024)) MB (limit $((max_kb / 1024)) MB)"
-            if [ "$current_kb" -gt "$max_kb" ]; then
-              while read -r _ size_kb file; do
-                rm -f -- "$file"
-                current_kb=$((current_kb - size_kb))
-                [ "$current_kb" -le "$max_kb" ] && break
-              done < <(find "$cache_dir" -type f -printf '%A@ %k %p\n' | sort -n)
-            fi
-            echo "$cache_dir size after prune: $(du -sh "$cache_dir" | awk '{print $1}')"
-          }
-          prune_cache "$HOME/.cache/bazel-disk" $((2048 * 1024))
-          prune_cache "$HOME/.cache/bazel-repo" $((1024 * 1024))
-          df -h /
+            kleaf-612-${{ inputs.lto_mode }}-${{ github.sha }}-
+            kleaf-612-${{ inputs.lto_mode }}-
+            kleaf-612-
 
       - name: Sync AOSP Kleaf manifest & MTK_kernel_modules (6.12 trimmed)
         run: |
@@ -337,28 +322,24 @@ jobs:
           fi
           df -h / /mnt 2>/dev/null || df -h /
 
-      - name: Pangkas cache Bazel agar ruang disk tetap lega / prune Bazel caches
+      - name: Prune Bazel cache to stay under GitHub 10 GB repo limit
         if: always()
         run: |
           set -euo pipefail
-          prune_cache() {
-            local cache_dir="$1"
-            local max_kb="$2"
-            [ -d "$cache_dir" ] || return 0
-            local current_kb
-            current_kb="$(du -sk "$cache_dir" | awk '{print $1}')"
-            echo "$cache_dir size before prune: $((current_kb / 1024)) MB (limit $((max_kb / 1024)) MB)"
-            if [ "$current_kb" -gt "$max_kb" ]; then
-              while read -r _ size_kb file; do
-                rm -f -- "$file"
-                current_kb=$((current_kb - size_kb))
-                [ "$current_kb" -le "$max_kb" ] && break
-              done < <(find "$cache_dir" -type f -printf '%A@ %k %p\n' | sort -n)
+          CACHE_DIR="$HOME/.cache/bazel-disk"
+          MAX_KB=$((3500 * 1024))
+          if [ -d "$CACHE_DIR" ]; then
+            CUR_KB="$(du -sk "$CACHE_DIR" | awk '{print $1}')"
+            echo "Bazel disk_cache size before prune: $((CUR_KB / 1024)) MB"
+            if [ "$CUR_KB" -gt "$MAX_KB" ]; then
+              while read -r _ KB FILE; do
+                rm -f -- "$FILE"
+                CUR_KB=$((CUR_KB - KB))
+                [ "$CUR_KB" -le "$MAX_KB" ] && break
+              done < <(find "$CACHE_DIR" -type f -printf '%A@ %k %p\n' | sort -n)
+              echo "Bazel disk_cache size after prune: $(du -sh "$CACHE_DIR" | awk '{print $1}')"
             fi
-            echo "$cache_dir size after prune: $(du -sh "$cache_dir" | awk '{print $1}')"
-          }
-          prune_cache "$HOME/.cache/bazel-disk" $((2048 * 1024))
-          prune_cache "$HOME/.cache/bazel-repo" $((1024 * 1024))
+          fi
 
       - name: Ringkasan / step summary
         id: meta

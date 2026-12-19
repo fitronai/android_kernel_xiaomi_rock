@@ -61,7 +61,7 @@ USE_UNICODE_CASEFOLD_FIX="${USE_UNICODE_CASEFOLD_FIX:-true}"
 USE_HOSTS_REDIRECT="${USE_HOSTS_REDIRECT:-true}"
 USE_NOMOUNT="${USE_NOMOUNT:-true}"
 NOMOUNT_REPO="${NOMOUNT_REPO:-https://github.com/maxsteeel/nomount.git}"
-NOMOUNT_REF="${NOMOUNT_REF:-v2.3.1}"
+NOMOUNT_REF="${NOMOUNT_REF:-v2.4.0}"
 
 ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/Asmodeus7999/AnyKernel3.git}"
 ANYKERNEL_BRANCH="${ANYKERNEL_BRANCH:-rock}"
@@ -670,30 +670,10 @@ CUSTOM_MANAGER_APK="3-MANAGER-CUSTOM_${CUSTOM_MANAGER_PACKAGE_NAME}_release.apk"
 
 NOMOUNT_ZIP=""
 if [ "$USE_NOMOUNT" = "true" ]; then
-  group "Fetch NoMount companion module ZIP ($NOMOUNT_REF)"
-  if curl -fsSL "https://api.github.com/repos/maxsteeel/nomount/releases/tags/${NOMOUNT_REF}" -o "$WORK/nomount-rel.json" \
-     || curl -fsSL "https://api.github.com/repos/maxsteeel/nomount/releases/latest" -o "$WORK/nomount-rel.json"; then
-    read -r NM_NAME NM_URL < <(
-      python3 - "$WORK/nomount-rel.json" <<'PY'
-import json, sys
-rel = json.load(open(sys.argv[1], encoding="utf-8"))
-for a in rel.get("assets", []):
-    if a.get("name", "").endswith(".zip"):
-        print(a["name"], a["browser_download_url"])
-        sys.exit(0)
-print("", "")
-PY
-    )
-    if [ -n "${NM_URL:-}" ]; then
-      NOMOUNT_ZIP="4-NOMOUNT-MODULE_${NM_NAME}"
-      retry curl -fsSL "$NM_URL" -o "$OUT/$NOMOUNT_ZIP" \
-        && log "Downloaded NoMount module: $NOMOUNT_ZIP" \
-        || { echo "::warning::Failed to download NoMount module ZIP"; NOMOUNT_ZIP=""; }
-    fi
-  else
-    echo "::warning::Could not query NoMount releases API"
-  fi
-  endg
+  NOMOUNT_FILE="$(find "$OUT" -maxdepth 1 -type f -name '4-NOMOUNT-MODULE_*.zip' -print -quit)"
+  [ -n "$NOMOUNT_FILE" ] || fail "NoMount is enabled but its companion module ZIP was not downloaded"
+  NOMOUNT_ZIP="$(basename "$NOMOUNT_FILE")"
+  log "Using NoMount companion module: $NOMOUNT_ZIP"
 fi
 
 # ---------------------------------------------------------------------------

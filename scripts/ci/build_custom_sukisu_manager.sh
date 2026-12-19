@@ -21,7 +21,7 @@ fi
 
 SOURCE="$WORK/SukiSU"
 rm -rf "$SOURCE"
-git clone --depth=1 --branch manager-ci "$SUKISU_REPO" "$SOURCE"
+git clone --single-branch --branch manager-ci "$SUKISU_REPO" "$SOURCE"
 mkdir -p "$WORK/ksud" "$OUT"
 curl -fsSL "$MANAGER_CI_API" -o "$WORK/manager-ci-release.json"
 

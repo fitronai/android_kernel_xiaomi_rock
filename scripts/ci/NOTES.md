@@ -26,6 +26,7 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
   - `.github/workflows/build-kernel.yml` — workflow CI/Pre-Release/Release + trimmed sync + Bazel cache (`~/.cache/bazel-disk` & `~/.cache/bazel-repo`, auto-prune ≤ 3.5 GB)
   - `scripts/ci/build_rock_sukisu.sh` — integrasi SukiSU `builtin` + SUSFS + KPM + build Kleaf + packaging
   - `scripts/ci/build_custom_sukisu_manager.sh` — Manager custom dari source dan `ksud` `manager-ci`
+  - `scripts/ci/fetch_nomount_module.sh` — unduh ZIP NoMount dari halaman release, verifikasi SHA-256 dan isi ZIP
   - `scripts/ci/anykernel.sh` — template AK3 minimal (untuk artifact `1-KERNEL`)
   - `scripts/ci/repack_ak3_from_dist.sh` — repack **3-stage AK3 lengkap** (`boot` + `vendor_boot` + `vendor_dlkm` EROFS) dari `2-DIST_*.tar.gz`
   - Build utama mengunggah `3-MANAGER-CUSTOM_*.apk` dan `5-REPACKED-AK3_*.zip` sebagai artifacts; keduanya ikut dilampirkan ke GitHub Release.
