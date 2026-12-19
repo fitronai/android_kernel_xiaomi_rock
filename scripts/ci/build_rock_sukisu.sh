@@ -19,8 +19,8 @@ RELEASE="v${RELEASE_DATE}-${REVISION}"
 # Override with SHIRKNEKO_BASE_URL when the service host or port changes.
 SHIRKNEKO_BASE_URL="${SHIRKNEKO_BASE_URL:-https://git.nya.shirkneko.top:20003}"
 SUKISU_REPO="${SUKISU_REPO:-$SHIRKNEKO_BASE_URL/shirkneko/SukiSU.git}"
-SUKISU_API_BASE="${SUKISU_API_BASE:-$SHIRKNEKO_BASE_URL/api/v1/repos/shirkneko/SukiSU}"
 SUKISU_BRANCH="${SUKISU_BRANCH:-builtin}"
+MANAGER_RELEASE_API="${MANAGER_RELEASE_API:-https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci}"
 
 USE_KPM="${USE_KPM:-true}"
 KPM_RELEASE_BASE="${KPM_RELEASE_BASE:-$SHIRKNEKO_BASE_URL/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci}"
@@ -509,18 +509,18 @@ fi
 log "Created dist bundle: $DIST_TAR"
 endg
 
-group "Fetch latest SukiSU Manager APK"
+group "Fetch SukiSU Manager APK (manager-ci)"
 MANAGER_APK=""
 MANAGER_TAG=""
-if curl -fsSL "$SUKISU_API_BASE/releases?limit=10" -o "$WORK/sukisu-releases.json"; then
+if curl -fsSL "$MANAGER_RELEASE_API" -o "$WORK/sukisu-manager-release.json"; then
   read -r MANAGER_TAG MANAGER_NAME MANAGER_URL < <(
-    python3 - "$WORK/sukisu-releases.json" <<'PY'
+    python3 - "$WORK/sukisu-manager-release.json" <<'PY'
 import json, sys
-for rel in json.load(open(sys.argv[1], encoding="utf-8")):
-    for a in rel.get("assets", []):
-        if a.get("name", "").endswith(".apk"):
-            print(rel["tag_name"], a["name"], a["browser_download_url"])
-            sys.exit(0)
+rel = json.load(open(sys.argv[1], encoding="utf-8"))
+for asset in rel.get("assets", []):
+    if asset.get("name", "").endswith("-arm64-v8a-release.apk"):
+        print(rel["tag_name"], asset["name"], asset["browser_download_url"])
+        sys.exit(0)
 print("", "", "")
 PY
   )
