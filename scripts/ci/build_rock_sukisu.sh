@@ -17,7 +17,7 @@ RELEASE_DATE="${RELEASE_DATE:-$(TZ=WIB-7 date +%y.%m.%d)}"
 RELEASE="v${RELEASE_DATE}-${REVISION}"
 
 # Override with SHIRKNEKO_BASE_URL when the service host or port changes.
-SHIRKNEKO_BASE_URL="${SHIRKNEKO_BASE_URL:-https://git.zako.shirkneko.top:20003}"
+SHIRKNEKO_BASE_URL="${SHIRKNEKO_BASE_URL:-https://git.nya.shirkneko.top:20003}"
 SUKISU_REPO="${SUKISU_REPO:-$SHIRKNEKO_BASE_URL/shirkneko/SukiSU.git}"
 SUKISU_API_BASE="${SUKISU_API_BASE:-$SHIRKNEKO_BASE_URL/api/v1/repos/shirkneko/SukiSU}"
 SUKISU_BRANCH="${SUKISU_BRANCH:-builtin}"
@@ -62,7 +62,7 @@ retry() {
 [[ "$REVISION" =~ ^r[0-9]+$ ]] || fail "Invalid REVISION: $REVISION"
 [[ "$LTO_MODE" == "thin" || "$LTO_MODE" == "none" ]] || fail "Invalid LTO_MODE: $LTO_MODE"
 [[ "$SHIRKNEKO_BASE_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] \
-  || fail "Invalid SHIRKNEKO_BASE_URL: expected an HTTP(S) origin, e.g. https://git.zako.shirkneko.top:20003"
+  || fail "Invalid SHIRKNEKO_BASE_URL: expected an HTTP(S) origin, e.g. https://git.nya.shirkneko.top:20003"
 [ -d "$COMMON_DIR" ] || fail "Kernel common directory not found: $COMMON_DIR"
 [ -x "$KLEAF_WS/tools/bazel" ] || fail "Kleaf tools/bazel not found in $KLEAF_WS"
 
@@ -84,7 +84,7 @@ FEATURES_TEXT="$(IFS=', '; printf '%s' "${FEATURES[*]}")"
 # ---------------------------------------------------------------------------
 # 1. Integrate SukiSU (builtin) into common/drivers/kernelsu (Kleaf-safe copy)
 # ---------------------------------------------------------------------------
-group "Integrate SukiSU ($SUKISU_BRANCH from git.zako.shirkneko.top)"
+group "Integrate SukiSU ($SUKISU_BRANCH from $SHIRKNEKO_BASE_URL)"
 KSU_CLONE="$WORK/SukiSU"
 rm -rf "$KSU_CLONE"
 retry git clone "$SUKISU_REPO" "$KSU_CLONE"
