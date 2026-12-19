@@ -33,6 +33,18 @@ on:
         description: "ShirkNeko base URL (blank uses https://git.nya.shirkneko.top:20003)"
         type: string
         default: ""
+      manager_release_api:
+        description: "SukiSU Manager release API (blank auto-detects manager-ci)"
+        type: string
+        default: ""
+      custom_manager_package_name:
+        description: "Package name for the additional built Manager APK (blank = random)"
+        type: string
+        default: ""
+      custom_manager_name:
+        description: "Display name for the additional built Manager APK"
+        type: string
+        default: "SukiSU Nova"
       use_kpm:
         description: "KPM (CONFIG_KPM=y + post-build Image patch)"
         type: boolean
@@ -101,6 +113,9 @@ jobs:
       RUN_NUMBER: ${{ github.run_number }}
       SUKISU_BRANCH: ${{ inputs.sukisu_branch }}
       SHIRKNEKO_BASE_URL: ${{ inputs.shirkneko_base_url }}
+      MANAGER_RELEASE_API: ${{ inputs.manager_release_api }}
+      CUSTOM_MANAGER_PACKAGE_NAME: ${{ inputs.custom_manager_package_name }}
+      CUSTOM_MANAGER_NAME: ${{ inputs.custom_manager_name }}
       USE_KPM: ${{ inputs.use_kpm }}
       USE_SUSFS: ${{ inputs.use_susfs }}
       SUSFS_BRANCH: ${{ inputs.susfs_branch }}
@@ -118,6 +133,12 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Set up Java for custom Manager build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
       - name: Configure optional kernel features
         env:
@@ -368,6 +389,8 @@ jobs:
           | ZIP SHA256 | \`${ZIP_SHA256}\` |
           | Dist Bundle | \`${DIST_TAR}\` |
           | Manager APK | \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`) |
+          | Custom Manager APK | \`${CUSTOM_MANAGER_APK:-none}\` |
+          | Custom Manager package | \`${CUSTOM_MANAGER_PACKAGE_NAME}\` |
           EOF
 
       - name: Upload 1 - AnyKernel3 ZIP
@@ -392,6 +415,14 @@ jobs:
         with:
           name: 3-MANAGER-SukiSU
           path: out/3-MANAGER_*.apk
+          retention-days: 30
+
+      - name: Upload 3 - Custom-package SukiSU Manager APK
+        if: success() && hashFiles('out/3-MANAGER-CUSTOM_*.apk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-MANAGER-SukiSU-CUSTOM
+          path: out/3-MANAGER-CUSTOM_*.apk
           retention-days: 30
 
       - name: Upload 4 - NoMount Module
@@ -443,6 +474,9 @@ jobs:
           if ls artifacts/3-MANAGER_*.apk >/dev/null 2>&1; then
             mv artifacts/3-MANAGER_*.apk release-files/
           fi
+          if ls artifacts/3-MANAGER-CUSTOM_*.apk >/dev/null 2>&1; then
+            mv artifacts/3-MANAGER-CUSTOM_*.apk release-files/
+          fi
           if ls artifacts/4-NOMOUNT-MODULE_*.zip >/dev/null 2>&1; then
             mv artifacts/4-NOMOUNT-MODULE_*.zip release-files/
           fi
@@ -459,6 +493,8 @@ jobs:
           - **NoMount:** \`${NOMOUNT_REF}\` (\`${NOMOUNT_COMMIT}\`)
           - **Features:** \`${FEATURES}\`
           - **Manager APK:** \`${MANAGER_APK}\` (\`${MANAGER_TAG}\`)
+          - **Custom Manager APK:** \`${CUSTOM_MANAGER_APK:-none}\`
+          - **Custom Manager package:** \`${CUSTOM_MANAGER_PACKAGE_NAME}\`
           - **Build Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 
           ### SHA256 Checksums

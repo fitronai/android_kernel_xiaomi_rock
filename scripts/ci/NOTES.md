@@ -40,7 +40,8 @@ Ringkasan cepat path, URL, toolchain, perintah build/repack, dan gotcha khusus k
 - **SukiSU-Nova (ShirkNeko):** `https://git.zako.shirkneko.top:20003/shirkneko/SukiSU.git` (default; override with the workflow `shirkneko_base_url` input)
   - Branches: `main`, `builtin`, `clean_code`, `builtin-old`
   - Setup script: `https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh`
-  - Manager APK: Codeberg `zako_nya/SukiSU` release tag `manager-ci` (arm64-v8a asset), via `https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci`
+  - Manager APK: ShirkNeko release tag `manager-ci`, via `https://git.nya.shirkneko.top:20003/api/v1/repos/shirkneko/SukiSU/releases/tags/manager-ci`; fallback Codeberg `zako_nya/SukiSU` arm64-v8a asset
+  - Additional custom-package Manager: built from the selected SukiSU branch with a workflow package name or a random `com.<random>.<random>` name
 - **SukiSU KPM tools (`kpm-ci`):** `https://git.zako.shirkneko.top:20003/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci/`
   - Assets penting: `kptools-linux`, `kpimg`, `patch_linux`, `kpm-android16-6.12.ko`
 - **ShirkNeko reference CI:** `https://git.zako.shirkneko.top:20004/shirkneko/GKI_KernelSU_SUSFS`
