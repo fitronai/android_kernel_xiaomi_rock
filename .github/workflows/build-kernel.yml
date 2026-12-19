@@ -12,7 +12,7 @@ on:
       release_type:
         description: "Release Type (CI = artifact saja / only)"
         type: choice
-        default: "CI"
+        default: "Pre-Release"
         options:
           - "CI"
           - "Pre-Release"

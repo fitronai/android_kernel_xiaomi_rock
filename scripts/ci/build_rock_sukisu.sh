@@ -640,10 +640,10 @@ retry git clone --branch manager-ci "$SUKISU_REPO" "$CUSTOM_MANAGER_SOURCE"
 
 if [ -d "$CUSTOM_MANAGER_SOURCE/manager" ] && command -v java >/dev/null 2>&1; then
   group "Build custom-package SukiSU Manager ($CUSTOM_MANAGER_PACKAGE_NAME)"
-  STABLE_RELEASE_API="${SUKISU_REPO%/SukiSU.git}/SukiSU/releases/tags/v3.0.0"
-  if curl -fsSL "$STABLE_RELEASE_API" -o "$WORK/sukisu-stable-release.json"; then
+  MANAGER_CI_API="${MANAGER_CI_API:-https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci}"
+  if curl -fsSL "$MANAGER_CI_API" -o "$WORK/sukisu-manager-ci-release.json"; then
     mkdir -p "$WORK/manager-ksud"
-    python3 - "$WORK/sukisu-stable-release.json" "$WORK/manager-ksud" <<'PY'
+    python3 - "$WORK/sukisu-manager-ci-release.json" "$WORK/manager-ksud" <<'PY'
 import json, pathlib, sys, urllib.request
 rel = json.load(open(sys.argv[1], encoding="utf-8"))
 out = pathlib.Path(sys.argv[2])
